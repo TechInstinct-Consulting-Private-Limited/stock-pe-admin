@@ -22,6 +22,7 @@ import { NotificationsPage } from "@/features/notifications/NotificationsPage";
 import { DashboardOverviewPage } from "@/features/dashboard/DashboardOverviewPage";
 import { BulkScheduleDialog } from "@/features/contests/BulkScheduleDialog";
 import { ContestKanbanView } from "@/features/contests/ContestKanbanView";
+import { TutorialsPage } from "@/features/tutorials/TutorialsPage";
 import { ContestTableView } from "@/features/contests/ContestTableView";
 import { useAdminSession } from "@/hooks/useAdminSession";
 import { useUrlTab } from "@/hooks/useUrlTab";
@@ -80,7 +81,7 @@ export default function Home() {
 }
 
 function isAdminTab(value: string | null): value is StaticPageKey | "contests" {
-  return value === "contests" || value === "dashboard" || value === "deposits" || value === "verification" || value === "contracts" || value === "rejected" || value === "risks" || value === "users" || value === "wallets" || value === "withdrawals" || value === "transactions" || value === "health" || value === "settings" || value === "notifications" || value === "adminAccess";
+  return value === "contests" || value === "dashboard" || value === "deposits" || value === "verification" || value === "contracts" || value === "rejected" || value === "risks" || value === "users" || value === "wallets" || value === "withdrawals" || value === "transactions" || value === "health" || value === "settings" || value === "notifications" || value === "adminAccess" || value === "tutorials";
 }
 
 const staticPages: Record<StaticPageKey, { label: string; eyebrow: string; title: string; description: string }> = {
@@ -98,6 +99,7 @@ const staticPages: Record<StaticPageKey, { label: string; eyebrow: string; title
   settings: { label: "Settings", eyebrow: "System & settings", title: "Settings, Roles & Audit Logs", description: "Security configuration - approvals - complete administrative history" },
   notifications: { label: "Notifications", eyebrow: "Operations", title: "Notification Center", description: "In-app delivery history and controlled broadcast messages" },
   adminAccess: { label: "Admin access", eyebrow: "System & settings", title: "Admin access", description: "Grant, change, or revoke Admin Console access for verified MarketPe users" },
+  tutorials: { label: "Tutorial videos", eyebrow: "Content management", title: "Tutorial videos", description: "Private in-app tutorial video management" },
 };
 
 function PreviewNavGroups({ activePage, onNavigate }: { activePage: StaticPageKey | "contests"; onNavigate: (page: StaticPageKey) => void }) {
@@ -106,12 +108,13 @@ function PreviewNavGroups({ activePage, onNavigate }: { activePage: StaticPageKe
     { heading: "Withdrawals", links: [{ key: "withdrawals", label: "Withdrawal Requests" }] },
     { heading: "Users & KYC", links: [{ key: "users", label: "Users" }, { key: "wallets", label: "Wallets" }] },
     { heading: "Risk & compliance", links: [{ key: "risks", label: "Risk Alerts" }] },
-    { heading: "System & settings", links: [{ key: "notifications", label: "Notifications" }, { key: "adminAccess", label: "Admin access" }, { key: "contracts", label: "USDT Contracts" }, { key: "health", label: "Network & API Health" }, { key: "settings", label: "Settings" }] },
+    { heading: "System & settings", links: [{ key: "notifications", label: "Notifications" }, { key: "tutorials", label: "Tutorial videos" }, { key: "adminAccess", label: "Admin access" }, { key: "contracts", label: "USDT Contracts" }, { key: "health", label: "Network & API Health" }, { key: "settings", label: "Settings" }] },
   ];
   return <div className="mt-2 space-y-1">{groups.map((group) => <details key={group.heading} className="group rounded-xl"><summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs font-black uppercase tracking-wide text-emerald-100/60 hover:bg-emerald-50/10"><span>{group.heading}</span><ChevronRight size={14} className="transition-transform group-open:rotate-90" /></summary><div className="space-y-1 pb-1">{group.links.map((link) => <button key={link.key} type="button" onClick={() => onNavigate(link.key)} className={`block w-full rounded-lg px-4 py-2 text-left text-sm font-bold transition ${activePage === link.key ? "bg-emerald-400 text-[#06201b]" : "text-emerald-100/70 hover:bg-emerald-50/10 hover:text-white"}`}>{link.label}</button>)}</div></details>)}</div>;
 }
 
 function StaticAdminWorkspace({ activePage, onNavigate, onSignOut, request, users, usersLoading, userSearch, setUserSearch, onRefreshUsers, onViewUser }: { activePage: StaticPageKey; onNavigate: (page: StaticPageKey | "contests") => void; onSignOut: () => void; request: ReturnType<typeof createApiClient>["request"]; users: AdminUser[]; usersLoading: boolean; userSearch: string; setUserSearch: (value: string) => void; onRefreshUsers: () => void; onViewUser: (userId: string) => void }) {
+  if (activePage === "tutorials") return <main className="min-h-screen bg-[#f3f7f5] text-slate-950"><div className="grid min-h-screen lg:grid-cols-[248px_1fr]"><aside className="border-b border-emerald-950/20 bg-[#071d1a] px-5 py-6 text-emerald-50 lg:border-b-0 lg:border-r"><div className="flex items-center gap-3"><div className="grid size-10 place-items-center rounded-xl bg-emerald-400 text-[#071d1a]"><Activity size={21} /></div><div><p className="text-lg font-black">MarketPe</p><p className="text-xs text-emerald-100/60">Admin Console</p></div></div><nav className="mt-9 space-y-2"><Nav icon={<Gauge size={18} />} label="Dashboard" onClick={() => onNavigate("dashboard")} /><Nav icon={<ClipboardList size={18} />} label="Contest operations" onClick={() => onNavigate("contests")} /><PreviewNavGroups activePage="tutorials" onNavigate={onNavigate} /></nav><Button variant="ghost" className="mt-8 w-full justify-start text-emerald-100 hover:bg-emerald-50/10 hover:text-white" onClick={onSignOut}><LogOut size={17} /> Sign out</Button></aside><section className="min-w-0 p-5 md:p-8 lg:p-10"><TutorialsPage request={request} /></section></div></main>;
   if (activePage === "wallets") return <WalletDirectoryWorkspace onNavigate={onNavigate} onSignOut={onSignOut} request={request} />;
   if (activePage === "dashboard") return <main className="min-h-screen bg-[#f3f7f5] text-slate-950"><div className="grid min-h-screen lg:grid-cols-[248px_1fr]"><aside className="border-b border-emerald-950/20 bg-[#071d1a] px-5 py-6 text-emerald-50 lg:border-b-0 lg:border-r"><div className="flex items-center gap-3"><div className="grid size-10 place-items-center rounded-xl bg-emerald-400 text-[#071d1a]"><Activity size={21} /></div><div><p className="text-lg font-black">MarketPe</p><p className="text-xs text-emerald-100/60">Admin Console</p></div></div><nav className="mt-9 space-y-2"><Nav active icon={<Gauge size={18} />} label="Dashboard" onClick={() => onNavigate("dashboard")} /><Nav icon={<ClipboardList size={18} />} label="Contest operations" onClick={() => onNavigate("contests")} /><PreviewNavGroups activePage="dashboard" onNavigate={onNavigate} /></nav><div className="mt-8 rounded-xl border border-emerald-300/15 bg-emerald-400/5 p-4 text-sm leading-5 text-emerald-100/75"><b className="text-emerald-200">Staging environment</b><br />Operational data uses Demo USDT only. No real-money action is enabled.</div><Button variant="ghost" className="mt-8 w-full justify-start text-emerald-100 hover:bg-emerald-50/10 hover:text-white" onClick={onSignOut}><LogOut size={17} /> Sign out</Button></aside><section className="min-w-0 p-5 md:p-8 lg:p-10"><DashboardOverviewPage request={request} onNavigate={onNavigate} /></section></div></main>;
   const page = staticPages[activePage];
