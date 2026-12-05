@@ -6,33 +6,36 @@ const TOKEN_KEY = "marketpe_admin_token";
 const REFRESH_TOKEN_KEY = "marketpe_admin_refresh_token";
 const API_BASE_KEY = "marketpe_admin_api_base";
 
-export function useAdminSession(defaultApiBase: string) {
-  const [mounted, setMounted] = useState(false);
-  const [apiBase, setApiBase] = useState(defaultApiBase);
+function clearLegacyBrowserStorage() {
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    try {
+      storage.removeItem(TOKEN_KEY);
+      storage.removeItem(REFRESH_TOKEN_KEY);
+      storage.removeItem(API_BASE_KEY);
+    } catch {
+      // Storage can be unavailable in hardened browser contexts; no credentials
+      // are persisted by the current implementation in either case.
+    }
+  }
+}
+
+export function useAdminSession(apiBase: string) {
   const [token, setToken] = useState("");
   const [refreshToken, setRefreshToken] = useState("");
 
   useEffect(() => {
-    setMounted(true);
-    const savedToken = sessionStorage.getItem(TOKEN_KEY);
-    const savedRefreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
-    const savedApiBase = sessionStorage.getItem(API_BASE_KEY);
-    if (savedToken) setToken(savedToken);
-    if (savedRefreshToken) setRefreshToken(savedRefreshToken);
-    if (savedApiBase) setApiBase(savedApiBase);
+    // Remove historical browser-persisted tokens and editable API-host overrides.
+    // Current credentials intentionally live only in memory for this browser tab.
+    clearLegacyBrowserStorage();
   }, []);
 
   const beginSession = useCallback((nextToken: string, nextRefreshToken = "") => {
-    sessionStorage.setItem(TOKEN_KEY, nextToken);
-    if (nextRefreshToken) sessionStorage.setItem(REFRESH_TOKEN_KEY, nextRefreshToken);
-    sessionStorage.setItem(API_BASE_KEY, apiBase);
     setToken(nextToken);
     if (nextRefreshToken) setRefreshToken(nextRefreshToken);
-  }, [apiBase]);
+  }, []);
 
   const endSession = useCallback(() => {
-    sessionStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+    clearLegacyBrowserStorage();
     setToken("");
     setRefreshToken("");
   }, []);
@@ -57,5 +60,5 @@ export function useAdminSession(defaultApiBase: string) {
     }
   }, [apiBase, beginSession, endSession, refreshToken]);
 
-  return { mounted, apiBase, setApiBase, token, beginSession, endSession, renewSession };
+  return { mounted: true, apiBase, token, beginSession, endSession, renewSession };
 }

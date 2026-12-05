@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ChevronRight, ClipboardList, Gauge, Landmark, LogOut, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trophy, Users } from "lucide-react";
+import { Activity, ChevronRight, ClipboardList, Gauge, LogOut, Plus, RefreshCw, Trophy, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,6 +25,7 @@ import { ContestKanbanView } from "@/features/contests/ContestKanbanView";
 import { TutorialsPage } from "@/features/tutorials/TutorialsPage";
 import { ContestTableView } from "@/features/contests/ContestTableView";
 import { useAdminSession } from "@/hooks/useAdminSession";
+import { getAdminApiBase } from "@/lib/admin-api-config";
 import { useUrlTab } from "@/hooks/useUrlTab";
 import { createApiClient } from "@/services/api-client";
 import { contestStatuses as statuses, nextContestStatus as nextStatus, type AdminUser, type Contest, type ContestDraft, type DemoPayout, type StaticPageKey, type WinnerEntry } from "@/types/admin";
@@ -33,12 +34,10 @@ const nowInput = (hours: number) => new Date(Date.now() + hours * 3600000 - new 
 // datetime-local values have no timezone. Convert the administrator's browser-local
 // selection into an absolute UTC instant before the API receives it.
 const toUtcIso = (value: string) => new Date(value).toISOString();
-// The hosted console must never default to a browser-local backend. Administrators
-// can still override this per session for local development from the login screen.
-const STAGING_API_BASE = "https://13.126.195.235.nip.io/api";
+const ADMIN_API_BASE = getAdminApiBase();
 
 export default function Home() {
-  const { mounted, apiBase, setApiBase, token, beginSession, endSession, renewSession } = useAdminSession(STAGING_API_BASE);
+  const { mounted, apiBase, token, beginSession, endSession, renewSession } = useAdminSession(ADMIN_API_BASE);
   const { activePage, contestId, userId, navigateTo, openContest, closeContest, openUser, closeUser } = useUrlTab();
   const [mobile, setMobile] = useState(""); const [password, setPassword] = useState("");
   const [filter, setFilter] = useState("ALL"); const [contestView, setContestView] = useState<"table" | "kanban">("table"); const [contests, setContests] = useState<Contest[]>([]); const [loading, setLoading] = useState(false);
@@ -72,7 +71,7 @@ export default function Home() {
   const stats = useMemo(() => ({ open: contests.filter((c) => c.status === "OPEN").length, live: contests.filter((c) => c.status === "LIVE").length, entries: contests.reduce((n, c) => n + Number(c.player_count), 0), pool: contests.reduce((n, c) => n + Number(c.prize_pool_credits), 0) }), [contests]);
 
   if (!mounted) return <div className="min-h-screen bg-[#071d1a]" />;
-  if (!token) return <LoginScreen apiBase={apiBase} setApiBase={setApiBase} mobile={mobile} setMobile={setMobile} password={password} setPassword={setPassword} onLogin={login} />;
+  if (!token) return <LoginScreen mobile={mobile} setMobile={setMobile} password={password} setPassword={setPassword} onLogin={login} />;
   if (contestId) return <ContestDetailsPage publicId={contestId} request={request} onBack={closeContest} />;
   if (userId) return <User360PreviewPage user={adminUsers.find((user) => user.id === userId)} request={request} onBack={closeUser} />;
   if (activePage === "notifications") return <NotificationsPage request={request} onBack={() => navigateTo("contests")} />;
@@ -160,7 +159,6 @@ function StaticPageContent({ page, users = [], usersLoading = false, userSearch 
 
 function PreviewBulletCard({ title, items }: { title: string; items: string[] }) { return <section className="rounded-xl border border-slate-200 bg-white p-5"><h2 className="font-black">{title}</h2><ul className="mt-5 space-y-4 text-sm text-slate-700">{items.map((item) => <li key={item} className="flex gap-3"><span className="text-violet-600">•</span>{item}</li>)}</ul></section>; }
 
-function Login(p: { apiBase: string; setApiBase: (s: string) => void; mobile: string; setMobile: (s: string) => void; password: string; setPassword: (s: string) => void; otp: string; setOtp: (s: string) => void; otpRequested: boolean; requestOtp: (e: FormEvent) => void; verifyOtp: (e: FormEvent) => void }) { return <main className="grid min-h-screen place-items-center bg-[#071d1a] p-5"><Toaster richColors position="top-right" /><section className="w-full max-w-md rounded-3xl bg-white p-8 shadow-2xl"><div className="grid size-12 place-items-center rounded-2xl bg-emerald-500 text-[#071d1a]"><ShieldCheck size={25} /></div><p className="mt-6 text-sm font-bold uppercase tracking-[.15em] text-emerald-700">Restricted access</p><h1 className="mt-2 text-3xl font-black">Admin Console</h1><p className="mt-2 text-base text-slate-600">Use an account that has been granted an Administrator role.</p><label className="mt-6 block text-sm font-bold text-slate-700">Backend API address<Input className="mt-2" value={p.apiBase} onChange={(e) => p.setApiBase(e.target.value)} /></label>{p.otpRequested ? <form onSubmit={p.verifyOtp} className="mt-6 space-y-4"><Input placeholder="6-digit OTP" inputMode="numeric" value={p.otp} onChange={(e) => p.setOtp(e.target.value)} required /><Button className="w-full bg-emerald-600 hover:bg-emerald-700">Verify and continue</Button></form> : <form onSubmit={p.requestOtp} className="mt-6 space-y-4"><Input placeholder="Mobile number" inputMode="numeric" value={p.mobile} onChange={(e) => p.setMobile(e.target.value)} required /><Input placeholder="Password" type="password" value={p.password} onChange={(e) => p.setPassword(e.target.value)} required /><Button className="w-full bg-emerald-600 hover:bg-emerald-700">Send OTP</Button></form>}</section></main>; }
 function Nav({ icon, label, active = false, onClick }: { icon: ReactNode; label: string; active?: boolean; onClick?: () => void }) { return <button type="button" onClick={onClick} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm font-bold transition ${active ? "bg-emerald-400 text-[#06201b]" : "text-emerald-100/70 hover:bg-emerald-50/10 hover:text-white"}`}>{icon}{label}</button>; }
 function Metric({ label, value, icon }: { label: string; value: string | number; icon: ReactNode }) { return <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex justify-between"><p className="text-sm font-bold text-slate-500">{label}</p><span className="text-emerald-600">{icon}</span></div><p className="mt-5 text-2xl font-black">{value}</p></div>; }
 function Status({ status }: { status: string }) { const styles: Record<string, string> = { DRAFT: "bg-slate-100 text-slate-600", SOON: "bg-amber-100 text-amber-800", OPEN: "bg-emerald-100 text-emerald-800", LIVE: "bg-rose-100 text-rose-700", CLOSED: "bg-indigo-100 text-indigo-700", SETTLED: "bg-teal-100 text-teal-800", CANCELLED: "bg-slate-200 text-slate-600", PENDING_REVIEW: "bg-amber-100 text-amber-800", APPROVED: "bg-sky-100 text-sky-800", COMPLETED: "bg-emerald-100 text-emerald-800", REJECTED: "bg-rose-100 text-rose-700", FAILED: "bg-rose-100 text-rose-700" }; return <span className={`rounded-full px-2.5 py-1 text-xs font-black ${styles[status] || "bg-slate-100 text-slate-600"}`}>{status}</span>; }

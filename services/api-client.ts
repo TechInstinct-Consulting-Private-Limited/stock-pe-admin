@@ -1,7 +1,10 @@
+import { assertTrustedAdminApiBase } from "@/lib/admin-api-config";
+
 export type ApiData = Record<string, any>;
 export type ApiRequest = <T extends ApiData = ApiData>(path: string, options?: RequestInit) => Promise<T>;
 
 export function createApiClient(apiBase: string, token = "", renewToken?: () => Promise<string | null>) {
+  assertTrustedAdminApiBase(apiBase);
   const request: ApiRequest = async <T extends ApiData = ApiData>(path: string, options: RequestInit = {}): Promise<T> => {
     const send = async (accessToken: string) => {
       const response = await fetch(`${apiBase.replace(/\/$/, "")}${path}`, {
