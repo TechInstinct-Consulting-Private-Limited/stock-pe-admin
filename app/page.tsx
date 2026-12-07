@@ -37,7 +37,7 @@ const toUtcIso = (value: string) => new Date(value).toISOString();
 const ADMIN_API_BASE = getAdminApiBase();
 
 export default function Home() {
-  const { mounted, apiBase, token, beginSession, endSession, renewSession } = useAdminSession(ADMIN_API_BASE);
+  const { mounted, apiBase, authenticated, csrfToken, beginSession, endSession, refreshSession } = useAdminSession(ADMIN_API_BASE);
   const { activePage, contestId, userId, navigateTo, openContest, closeContest, openUser, closeUser } = useUrlTab();
   const [mobile, setMobile] = useState(""); const [password, setPassword] = useState("");
   const [filter, setFilter] = useState("ALL"); const [contestView, setContestView] = useState<"table" | "kanban">("table"); const [contests, setContests] = useState<Contest[]>([]); const [loading, setLoading] = useState(false);
@@ -46,22 +46,22 @@ export default function Home() {
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]); const [usersLoading, setUsersLoading] = useState(false); const [userSearch, setUserSearch] = useState(""); const usersRequestId = useRef(0);
   const [form, setForm] = useState<ContestDraft>({ publicId: "", title: "", question: "", instrumentCode: "NIFTY50", entryCredits: "50", prizePoolCredits: "1000", playerCapacity: "100", lifecycleMode: "SCHEDULED", contestType: "CUSTOM", opensAt: nowInput(2), liveAt: nowInput(4), closesAt: nowInput(6), settlementSource: "Demo market reference" });
 
-  const request = useMemo(() => createApiClient(apiBase, token, renewSession).request, [apiBase, token, renewSession]);
-  const load = async (options: unknown = {}) => { const quiet = Boolean(typeof options === "object" && options !== null && "quiet" in options && options.quiet); if (!token) return; if (!quiet) setLoading(true); try { const data = await listContests(request, filter); setContests(data.contests || []); } catch (e) { if (!quiet) toast.error(e instanceof Error ? e.message : "Could not load contests"); } finally { if (!quiet) setLoading(false); } };
-  const loadPayouts = async () => { if (!token) return; setPayoutLoading(true); try { const data = await listDemoPayouts(request); setPayouts(data.payouts || []); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not load demo payout queue"); } finally { setPayoutLoading(false); } };
-  const loadUsers = async (query = userSearch) => { if (!token) return; const requestId = ++usersRequestId.current; setUsersLoading(true); try { const data = await listAdminUsers(request, query); if (requestId === usersRequestId.current) setAdminUsers(data.users || []); } catch (e) { if (requestId === usersRequestId.current) toast.error(e instanceof Error ? e.message : "Could not load users"); } finally { if (requestId === usersRequestId.current) setUsersLoading(false); } };
-  useEffect(() => { if (!mounted) return; const timer = window.setTimeout(() => { void load(); }, 0); return () => window.clearTimeout(timer); }, [token, filter, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const request = useMemo(() => createApiClient(apiBase, csrfToken, refreshSession).request, [apiBase, csrfToken, refreshSession]);
+  const load = async (options: unknown = {}) => { const quiet = Boolean(typeof options === "object" && options !== null && "quiet" in options && options.quiet); if (!authenticated) return; if (!quiet) setLoading(true); try { const data = await listContests(request, filter); setContests(data.contests || []); } catch (e) { if (!quiet) toast.error(e instanceof Error ? e.message : "Could not load contests"); } finally { if (!quiet) setLoading(false); } };
+  const loadPayouts = async () => { if (!authenticated) return; setPayoutLoading(true); try { const data = await listDemoPayouts(request); setPayouts(data.payouts || []); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not load demo payout queue"); } finally { setPayoutLoading(false); } };
+  const loadUsers = async (query = userSearch) => { if (!authenticated) return; const requestId = ++usersRequestId.current; setUsersLoading(true); try { const data = await listAdminUsers(request, query); if (requestId === usersRequestId.current) setAdminUsers(data.users || []); } catch (e) { if (requestId === usersRequestId.current) toast.error(e instanceof Error ? e.message : "Could not load users"); } finally { if (requestId === usersRequestId.current) setUsersLoading(false); } };
+  useEffect(() => { if (!mounted) return; const timer = window.setTimeout(() => { void load(); }, 0); return () => window.clearTimeout(timer); }, [authenticated, filter, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!mounted || !token || activePage !== "contests") return;
+    if (!mounted || !authenticated || activePage !== "contests") return;
     const refreshIfVisible = () => { if (!document.hidden) void load({ quiet: true }); };
     const timer = window.setInterval(refreshIfVisible, 15_000);
     document.addEventListener("visibilitychange", refreshIfVisible);
     return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshIfVisible); };
-  }, [mounted, token, activePage, filter, request]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!mounted || !token) return; void loadPayouts(); }, [token, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (!mounted || !token || (activePage !== "users" && !userId)) return; const timer = window.setTimeout(() => { void loadUsers(); }, userSearch.trim().length >= 2 ? 300 : 0); return () => window.clearTimeout(timer); }, [token, mounted, activePage, userId, userSearch]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mounted, authenticated, activePage, filter, request]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!mounted || !authenticated) return; void loadPayouts(); }, [authenticated, mounted]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!mounted || !authenticated || (activePage !== "users" && !userId)) return; const timer = window.setTimeout(() => { void loadUsers(); }, userSearch.trim().length >= 2 ? 300 : 0); return () => window.clearTimeout(timer); }, [authenticated, mounted, activePage, userId, userSearch]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const login = async (event: FormEvent) => { event.preventDefault(); try { const data = await loginAdmin(request, mobile, password); beginSession(data.token, data.refreshToken); toast.success(`Admin session started${data.administrator?.role ? `: ${data.administrator.role}` : ""}`); } catch (e) { toast.error(e instanceof Error ? e.message : "Administrator sign-in failed"); } };
+  const login = async (event: FormEvent) => { event.preventDefault(); try { const data = await loginAdmin(request, mobile, password); beginSession(data); toast.success(`Admin session started${data.administrator?.role ? `: ${data.administrator.role}` : ""}`); } catch (e) { toast.error(e instanceof Error ? e.message : "Administrator sign-in failed"); } };
   const create = async (event: FormEvent) => { event.preventDefault(); try { await createContest(request, { ...form, currency: "DEMO_USDT", opensAt: toUtcIso(form.opensAt), liveAt: toUtcIso(form.liveAt), closesAt: toUtcIso(form.closesAt), entryCredits: Number(form.entryCredits), prizePoolCredits: Number(form.prizePoolCredits), playerCapacity: Number(form.playerCapacity), status: form.lifecycleMode === "SCHEDULED" ? "SOON" : "DRAFT" }); setCreateOpen(false); toast.success(form.lifecycleMode === "SCHEDULED" ? "Scheduled contest published for automatic lifecycle" : "Draft contest created"); load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Could not create contest"); } };
   const advance = async (contest: Contest) => { const status = nextStatus[contest.status]; if (!status) return; try { await updateContestStatus(request, contest.public_id, status); toast.success(`${contest.title} is now ${status}`); load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Status update failed"); } };
   const settle = async (event: FormEvent) => { event.preventDefault(); if (!settling) return; try { const data = await settleContest(request, settling.public_id, Number(closingValue)); toast.success(`Settlement complete: ${data.contest.winnerCount} winner(s)`); setSettling(null); setClosingValue(""); load(); } catch (e) { toast.error(e instanceof Error ? e.message : "Settlement failed"); } };
@@ -71,7 +71,7 @@ export default function Home() {
   const stats = useMemo(() => ({ open: contests.filter((c) => c.status === "OPEN").length, live: contests.filter((c) => c.status === "LIVE").length, entries: contests.reduce((n, c) => n + Number(c.player_count), 0), pool: contests.reduce((n, c) => n + Number(c.prize_pool_credits), 0) }), [contests]);
 
   if (!mounted) return <div className="min-h-screen bg-[#071d1a]" />;
-  if (!token) return <LoginScreen mobile={mobile} setMobile={setMobile} password={password} setPassword={setPassword} onLogin={login} />;
+  if (!authenticated) return <LoginScreen mobile={mobile} setMobile={setMobile} password={password} setPassword={setPassword} onLogin={login} />;
   if (contestId) return <ContestDetailsPage publicId={contestId} request={request} onBack={closeContest} />;
   if (userId) return <User360PreviewPage user={adminUsers.find((user) => user.id === userId)} request={request} onBack={closeUser} />;
   if (activePage === "notifications") return <NotificationsPage request={request} onBack={() => navigateTo("contests")} />;

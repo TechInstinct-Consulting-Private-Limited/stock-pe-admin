@@ -1,17 +1,19 @@
 import { assertTrustedAdminApiBase } from "@/lib/admin-api-config";
 
-export type ApiData = Record<string, any>;
+export type ApiData = Record<string, unknown> & { message?: string };
 export type ApiRequest = <T extends ApiData = ApiData>(path: string, options?: RequestInit) => Promise<T>;
 
-export function createApiClient(apiBase: string, token = "", renewToken?: () => Promise<string | null>) {
+export function createApiClient(apiBase: string, csrfToken = "", refreshSession?: () => Promise<boolean>) {
   assertTrustedAdminApiBase(apiBase);
   const request: ApiRequest = async <T extends ApiData = ApiData>(path: string, options: RequestInit = {}): Promise<T> => {
-    const send = async (accessToken: string) => {
+    const send = async () => {
+      const stateChanging = !["GET", "HEAD", "OPTIONS"].includes((options.method || "GET").toUpperCase());
       const response = await fetch(`${apiBase.replace(/\/$/, "")}${path}`, {
         ...options,
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          ...(stateChanging && csrfToken ? { "X-MarketPe-CSRF": csrfToken } : {}),
           ...options.headers,
         },
       });
@@ -20,12 +22,11 @@ export function createApiClient(apiBase: string, token = "", renewToken?: () => 
       return { response, data };
     };
 
-    let { response, data } = await send(token);
-    if (response.status === 401 && token && renewToken) {
-      const nextToken = await renewToken();
-      if (nextToken) ({ response, data } = await send(nextToken));
+    let { response, data } = await send();
+    if (response.status === 401 && refreshSession) {
+      if (await refreshSession()) ({ response, data } = await send());
     }
-    if (!response.ok) throw new Error(data.message || "Request failed");
+    if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Request failed");
     return data as T;
   };
 

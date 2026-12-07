@@ -1,64 +1,46 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-const TOKEN_KEY = "marketpe_admin_token";
-const REFRESH_TOKEN_KEY = "marketpe_admin_refresh_token";
-const API_BASE_KEY = "marketpe_admin_api_base";
-
-function clearLegacyBrowserStorage() {
-  for (const storage of [window.localStorage, window.sessionStorage]) {
-    try {
-      storage.removeItem(TOKEN_KEY);
-      storage.removeItem(REFRESH_TOKEN_KEY);
-      storage.removeItem(API_BASE_KEY);
-    } catch {
-      // Storage can be unavailable in hardened browser contexts; no credentials
-      // are persisted by the current implementation in either case.
-    }
-  }
-}
+const LEGACY_KEYS = ["marketpe_admin_token", "marketpe_admin_refresh_token", "marketpe_admin_api_base"];
+const CSRF_KEY = "marketpe_admin_csrf";
+function clearLegacy() { for (const storage of [window.localStorage, window.sessionStorage]) { try { LEGACY_KEYS.forEach((key) => storage.removeItem(key)); } catch {} } }
+function readCsrf() { try { return window.sessionStorage.getItem(CSRF_KEY) || ""; } catch { return ""; } }
+function saveCsrf(value: string) { try { window.sessionStorage.setItem(CSRF_KEY, value); } catch {} }
+function clearCsrf() { try { window.sessionStorage.removeItem(CSRF_KEY); } catch {} }
 
 export function useAdminSession(apiBase: string) {
-  const [token, setToken] = useState("");
-  const [refreshToken, setRefreshToken] = useState("");
-
+  const [authenticated, setAuthenticated] = useState(false);
+  const [csrfToken, setCsrfToken] = useState("");
+  const [mounted, setMounted] = useState(false);
+  const refreshFlight = useRef<Promise<boolean> | null>(null);
+  const restored = useRef(false);
+  const accept = useCallback((data: { csrfToken?: string }) => { if (!data.csrfToken) throw new Error("Missing Admin CSRF protection"); saveCsrf(data.csrfToken); setCsrfToken(data.csrfToken); setAuthenticated(true); }, []);
+  const reset = useCallback(() => { clearLegacy(); clearCsrf(); setCsrfToken(""); setAuthenticated(false); }, []);
+  const refreshSession = useCallback(async () => {
+    if (refreshFlight.current) return refreshFlight.current;
+    const task = (async () => {
+      const csrf = csrfToken || readCsrf(); if (!csrf) return false;
+      try {
+        const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/refresh`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-MarketPe-CSRF": csrf }, body: "{}" });
+        const data = await response.json().catch(() => ({})); if (!response.ok || !data?.csrfToken) return false;
+        accept(data); return true;
+      } finally { refreshFlight.current = null; }
+    })();
+    refreshFlight.current = task; return task;
+  }, [accept, apiBase, csrfToken]);
+  const endSession = useCallback(async () => {
+    try { await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/logout`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...(csrfToken || readCsrf() ? { "X-MarketPe-CSRF": csrfToken || readCsrf() } : {}) }, body: "{}" }); } finally { reset(); }
+  }, [apiBase, csrfToken, reset]);
   useEffect(() => {
-    // Remove historical browser-persisted tokens and editable API-host overrides.
-    // Current credentials intentionally live only in memory for this browser tab.
-    clearLegacyBrowserStorage();
-  }, []);
-
-  const beginSession = useCallback((nextToken: string, nextRefreshToken = "") => {
-    setToken(nextToken);
-    if (nextRefreshToken) setRefreshToken(nextRefreshToken);
-  }, []);
-
-  const endSession = useCallback(() => {
-    clearLegacyBrowserStorage();
-    setToken("");
-    setRefreshToken("");
-  }, []);
-
-  const renewSession = useCallback(async () => {
-    if (!refreshToken) return null;
-    try {
-      const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/refresh`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken }),
-      });
+    if (restored.current) return;
+    restored.current = true;
+    clearLegacy();
+    void (async () => { try {
+      const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/session`, { credentials: "include" });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data?.token) {
-        endSession();
-        return null;
-      }
-      beginSession(data.token, data.refreshToken);
-      return data.token as string;
-    } catch {
-      return null;
-    }
-  }, [apiBase, beginSession, endSession, refreshToken]);
-
-  return { mounted: true, apiBase, token, beginSession, endSession, renewSession };
+      if (response.ok && data?.csrfToken) { accept(data); if (data.refreshRequired) await refreshSession(); }
+    } finally { setMounted(true); } })();
+  }, [accept, apiBase, refreshSession]);
+  return { mounted, apiBase, authenticated, csrfToken, beginSession: accept, endSession, refreshSession };
 }
