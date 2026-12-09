@@ -1,0 +1,82 @@
+
+name: Admin CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  admin-build:
+    name: Admin Production Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: 'true'
+      NEXT_TELEMETRY_DISABLED: '1'
+      VITE_ADMIN_API_BASE: https://api.market-pe.com/api
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Verify environment
+        run: |
+          node --version
+          npm --version
+
+      - name: Install dependencies
+        run: npm run install:ci
+
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -d dist/client
+          test -d dist/server
+          du -sh dist/client dist/server
+
+      - name: Package production build
+        run: |
+          mkdir -p release
+          tar -czf release/marketpe-admin-${GITHUB_SHA}.tar.gz dist/client dist/server
+          sha256sum release/*.tar.gz > release/SHA256SUMS
+          du -sh release/*
+
+      - name: Upload production artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: marketpe-admin-${{ github.sha }}
+          path: release/
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
