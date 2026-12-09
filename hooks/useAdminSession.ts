@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const LEGACY_KEYS = ["marketpe_admin_token", "marketpe_admin_refresh_token", "marketpe_admin_api_base"];
 const CSRF_KEY = "marketpe_admin_csrf";
+type AdminSessionResponse = { csrfToken?: string; refreshRequired?: boolean };
 function clearLegacy() { for (const storage of [window.localStorage, window.sessionStorage]) { try { LEGACY_KEYS.forEach((key) => storage.removeItem(key)); } catch {} } }
 function readCsrf() { try { return window.sessionStorage.getItem(CSRF_KEY) || ""; } catch { return ""; } }
 function saveCsrf(value: string) { try { window.sessionStorage.setItem(CSRF_KEY, value); } catch {} }
@@ -23,7 +24,7 @@ export function useAdminSession(apiBase: string) {
       const csrf = csrfToken || readCsrf(); if (!csrf) return false;
       try {
         const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/refresh`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", "X-MarketPe-CSRF": csrf }, body: "{}" });
-        const data = await response.json().catch(() => ({})); if (!response.ok || !data?.csrfToken) return false;
+        const data = await response.json().catch((): AdminSessionResponse => ({})) as AdminSessionResponse; if (!response.ok || !data.csrfToken) return false;
         accept(data); return true;
       } finally { refreshFlight.current = null; }
     })();
@@ -38,8 +39,8 @@ export function useAdminSession(apiBase: string) {
     clearLegacy();
     void (async () => { try {
       const response = await fetch(`${apiBase.replace(/\/$/, "")}/auth/admin/session`, { credentials: "include" });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data?.csrfToken) { accept(data); if (data.refreshRequired) await refreshSession(); }
+      const data = await response.json().catch((): AdminSessionResponse => ({})) as AdminSessionResponse;
+      if (response.ok && data.csrfToken) { accept(data); if (data.refreshRequired) await refreshSession(); }
     } finally { setMounted(true); } })();
   }, [accept, apiBase, refreshSession]);
   return { mounted, apiBase, authenticated, csrfToken, beginSession: accept, endSession, refreshSession };

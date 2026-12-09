@@ -20,7 +20,15 @@ const templates = [
   { value: "CUSTOM", label: "Custom schedule", detail: "Set every lifecycle time manually", opens: "Selected open time", locks: "Selected lock time", target: "Selected target time" },
 ] as const;
 
+type ContestType = (typeof templates)[number]["value"];
+type ScheduleForm = {
+  instrumentCode: string; startDate: string; tradingDays: string; contestType: ContestType;
+  opensTime: string; liveTime: string; closesTime: string; entryCredits: string;
+  prizePoolCredits: string; playerCapacity: string; excludedDates: string;
+};
+
 const dateOnly = (date: Date) => date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const initialForm = (): ScheduleForm => ({ instrumentCode: "NIFTY50", startDate: dateOnly(new Date(Date.now() + 86400000)), tradingDays: "10", contestType: "CLOSING", opensTime: "09:15", liveTime: "15:15", closesTime: "15:35", entryCredits: "50", prizePoolCredits: "1000", playerCapacity: "100", excludedDates: "" });
 
 function previewDays(startDate: string, count: number, excluded: Set<string>) {
   const dates: string[] = [];
@@ -47,14 +55,16 @@ export function BulkScheduleDialog({ open, onOpenChange, request, apiBase, onCre
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [saving, setSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [form, setForm] = useState({ instrumentCode: "NIFTY50", startDate: dateOnly(new Date(Date.now() + 86400000)), tradingDays: "10", contestType: "CLOSING", opensTime: "09:15", liveTime: "15:15", closesTime: "15:35", entryCredits: "50", prizePoolCredits: "1000", playerCapacity: "100", excludedDates: "" });
+  const [form, setForm] = useState<ScheduleForm>(initialForm);
 
   useEffect(() => {
     if (!open) return;
-    setSearchQuery("");
     fetch(`${apiBase.replace(/\/$/, "")}/market/search?q=all`)
       .then((response) => response.json())
-      .then((data) => setInstruments(Array.isArray(data?.data) ? data.data : []))
+      .then((data: unknown) => {
+        const payload = data as { data?: Instrument[] };
+        setInstruments(Array.isArray(payload.data) ? payload.data : []);
+      })
       .catch(() => setInstruments([]));
   }, [open, apiBase]);
 
@@ -66,9 +76,14 @@ export function BulkScheduleDialog({ open, onOpenChange, request, apiBase, onCre
     return query ? instruments.filter((item) => `${item.name} ${item.instrumentCode}`.toLowerCase().includes(query)) : instruments;
   }, [instruments, searchQuery]);
   const update = (key: keyof typeof form, value: string) => setForm((previous) => ({ ...previous, [key]: value }));
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) setSearchQuery("");
+    onOpenChange(nextOpen);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (saving) return;
     setSaving(true);
     try {
       const result = await createBulkScheduledContests(request, {
@@ -79,18 +94,18 @@ export function BulkScheduleDialog({ open, onOpenChange, request, apiBase, onCre
         excludedDates: [...exclusions], currency: "DEMO_USDT", settlementSource: "Automatic market snapshot near scheduled close",
       });
       toast.success(`${result.schedule.created.length} contests scheduled. ${result.schedule.skipped.length} non-trading/past date(s) skipped.`);
-      onOpenChange(false);
+      handleOpenChange(false);
       onCreated();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not schedule contests");
     } finally { setSaving(false); }
   };
 
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent className="max-h-[92vh] overflow-y-auto p-0 sm:max-w-4xl"><DialogHeader className="border-b border-slate-100 px-6 pb-5 pt-6"><div className="flex items-start gap-3"><span className="grid size-11 place-items-center rounded-xl bg-emerald-100 text-emerald-700"><CalendarDays size={22} /></span><div><DialogTitle className="text-2xl">Schedule market-day contests</DialogTitle><DialogDescription className="mt-1.5 max-w-2xl">Create Demo USDT contests for upcoming market days. Weekends, entered NSE holidays, and past entry windows are skipped automatically.</DialogDescription></div></div></DialogHeader><form onSubmit={submit} className="space-y-5 px-6 py-5">
+  return <Dialog open={open} onOpenChange={handleOpenChange}><DialogContent className="max-h-[92vh] overflow-y-auto p-0 sm:max-w-4xl"><DialogHeader className="border-b border-slate-100 px-6 pb-5 pt-6"><div className="flex items-start gap-3"><span className="grid size-11 place-items-center rounded-xl bg-emerald-100 text-emerald-700"><CalendarDays size={22} /></span><div><DialogTitle className="text-2xl">Schedule market-day contests</DialogTitle><DialogDescription className="mt-1.5 max-w-2xl">Create Demo USDT contests for upcoming market days. Weekends, entered NSE holidays, and past entry windows are skipped automatically.</DialogDescription></div></div></DialogHeader><form onSubmit={submit} className="space-y-5 px-6 py-5">
     <section className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"><p className="text-sm font-extrabold text-slate-900">Select index</p><p className="mt-1 text-xs font-medium text-slate-500">Choose the market index for every contest in this schedule.</p><Input className="mt-3 h-9 bg-white text-xs" placeholder="Search supported indices (e.g. NIFTY, SENSEX, BANK)..." value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} /><div className="mt-3 grid max-h-60 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2 md:grid-cols-3">{(visibleInstruments.length ? visibleInstruments : [{ instrumentCode: "NIFTY50", name: "NIFTY 50" }]).map((instrument) => <IndexCard key={instrument.instrumentCode} instrument={instrument} selected={form.instrumentCode === instrument.instrumentCode} onSelect={() => update("instrumentCode", instrument.instrumentCode)} />)}{visibleInstruments.length === 0 && instruments.length > 0 && <p className="col-span-full py-3 text-xs text-slate-500">No supported index matches this search.</p>}</div></section>
     <div className="grid gap-4 sm:grid-cols-2"><Field label="Contest type"><select className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 font-bold" value={form.contestType} onChange={(event) => update("contestType", event.target.value)}>{templates.map((template) => <option key={template.value} value={template.value}>{template.label}</option>)}</select></Field><Field label="Start target date"><Input type="date" value={form.startDate} onChange={(event) => update("startDate", event.target.value)} required /></Field><Field label="Trading days (max 31)"><Input type="number" min="1" max="31" value={form.tradingDays} onChange={(event) => update("tradingDays", event.target.value)} required /></Field><Field label="Entry amount (Demo USDT)"><Input type="number" min="1" value={form.entryCredits} onChange={(event) => update("entryCredits", event.target.value)} required /></Field><Field label="Prize pool (Demo USDT)"><Input type="number" min="1" value={form.prizePoolCredits} onChange={(event) => update("prizePoolCredits", event.target.value)} required /></Field><Field label="Player capacity"><Input type="number" min="1" value={form.playerCapacity} onChange={(event) => update("playerCapacity", event.target.value)} required /></Field><Field label="Excluded NSE holidays (optional)"><Input placeholder="YYYY-MM-DD, YYYY-MM-DD" value={form.excludedDates} onChange={(event) => update("excludedDates", event.target.value)} /></Field>{form.contestType === "CUSTOM" && <><Field label="Entries open (IST)"><Input type="time" value={form.opensTime} onChange={(event) => update("opensTime", event.target.value)} required /></Field><Field label="Prediction locks (IST)"><Input type="time" value={form.liveTime} onChange={(event) => update("liveTime", event.target.value)} required /></Field><Field label="Target & settlement (IST)"><Input type="time" value={form.closesTime} onChange={(event) => update("closesTime", event.target.value)} required /></Field></>}</div>
     <section className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sky-950"><div className="flex gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-full bg-sky-600 text-white">i</span><div><p className="font-black">{selectedTemplate.label}</p><p className="mt-1 text-sm leading-5">{selectedTemplate.detail}. The target date is the settlement date; any prior-trading-day timing is calculated automatically.</p></div></div></section><PrizeScheduleNote />{form.contestType !== "CUSTOM" && <Timeline template={selectedTemplate} />}<Preview preview={preview} />
-    <DialogFooter className="sticky bottom-0 -mx-6 border-t border-slate-100 bg-white px-6 pb-5 pt-4"><Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="submit" className="bg-emerald-600 hover:bg-emerald-700" disabled={saving}>{saving ? "Scheduling…" : `Schedule ${preview.length} contests`}</Button></DialogFooter>
+    <DialogFooter className="sticky bottom-0 -mx-6 border-t border-slate-100 bg-white px-6 pb-5 pt-4"><Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>Cancel</Button><Button type="submit" className="bg-emerald-600 hover:bg-emerald-700" disabled={saving}>{saving ? "Scheduling…" : `Schedule ${preview.length} contests`}</Button></DialogFooter>
   </form></DialogContent></Dialog>;
 }
 

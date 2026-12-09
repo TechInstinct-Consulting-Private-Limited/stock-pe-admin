@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, ShieldCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,20 +13,30 @@ export function AdminAccessPage({ request }: { request: ApiRequest }) {
   const [mobile, setMobile] = useState("");
   const [role, setRole] = useState<Administrator["role"]>("OPERATIONS_ADMIN");
   const [loading, setLoading] = useState(true);
+  const requestId = useRef(0);
 
-  const load = async () => {
+  const load = useCallback(async () => {
+    const id = ++requestId.current;
     setLoading(true);
     try {
       const data = await listAdministrators(request);
-      setAdministrators(data.administrators || []);
+      if (id === requestId.current) setAdministrators(data.administrators || []);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not load administrator access");
+      if (id === requestId.current) toast.error(error instanceof Error ? error.message : "Could not load administrator access");
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  };
+  }, [request]);
 
-  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    let active = true;
+    const id = ++requestId.current;
+    listAdministrators(request)
+      .then((data) => { if (active && id === requestId.current) setAdministrators(data.administrators || []); })
+      .catch((error: unknown) => { if (active && id === requestId.current) toast.error(error instanceof Error ? error.message : "Could not load administrator access"); })
+      .finally(() => { if (active && id === requestId.current) setLoading(false); });
+    return () => { active = false; };
+  }, [request]);
 
   const grant = async (event: React.FormEvent) => {
     event.preventDefault();
