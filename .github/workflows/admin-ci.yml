@@ -68,8 +68,21 @@ jobs:
       - name: Package production build
         run: |
           mkdir -p release
-          tar -czf release/marketpe-admin-${GITHUB_SHA}.tar.gz dist/client dist/server
+          node --input-type=module <<'NODE'
+          import { createHash } from "node:crypto";
+          import { readFileSync, writeFileSync } from "node:fs";
+
+          const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+          writeFileSync("dist/runtime-manifest.json", `${JSON.stringify({
+            package_lock_sha256: sha256("package-lock.json"),
+            package_json_sha256: sha256("package.json"),
+            sites_env_sha256: sha256("scripts/sites-env.mjs"),
+          }, null, 2)}\n`, { mode: 0o644 });
+          NODE
+          test -f dist/runtime-manifest.json
+          tar -czf release/marketpe-admin-${GITHUB_SHA}.tar.gz dist/client dist/server dist/runtime-manifest.json
           sha256sum release/*.tar.gz > release/SHA256SUMS
+          tar -tzf release/marketpe-admin-${GITHUB_SHA}.tar.gz | grep -Fx 'dist/runtime-manifest.json'
           du -sh release/*
 
       - name: Upload production artifact
@@ -80,3 +93,77 @@ jobs:
           retention-days: 3
           compression-level: 0
           if-no-files-found: error
+
+  cd-dry-run:
+    name: Admin CD gateway dry run
+    needs: admin-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: marketpe-admin-cd-dry-run
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Download verified CI artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: marketpe-admin-${{ github.sha }}
+          path: release
+
+      - name: Verify release archive and checksum
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="release/marketpe-admin-${GITHUB_SHA}.tar.gz"
+          test -f "$archive"
+          test -f release/SHA256SUMS
+          expected_sha256="$(awk -v file="$(basename "$archive")" '$2 == file { print $1 }' release/SHA256SUMS)"
+          actual_sha256="$(sha256sum "$archive" | awk '{ print $1 }')"
+          test -n "$expected_sha256"
+          test "$actual_sha256" = "$expected_sha256"
+          tar -tzf "$archive" | grep -Fx 'dist/runtime-manifest.json'
+          printf 'sha256=%s\n' "$actual_sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Configure restricted SSH gateway access
+        shell: bash
+        env:
+          MARKETPE_SSH_HOST: ${{ secrets.MARKETPE_SSH_HOST }}
+          MARKETPE_SSH_USER: ${{ secrets.MARKETPE_SSH_USER }}
+          MARKETPE_SSH_PRIVATE_KEY: ${{ secrets.MARKETPE_SSH_PRIVATE_KEY }}
+          MARKETPE_SSH_KNOWN_HOSTS: ${{ secrets.MARKETPE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$MARKETPE_SSH_HOST"
+          test -n "$MARKETPE_SSH_USER"
+          test -n "$MARKETPE_SSH_PRIVATE_KEY"
+          test -n "$MARKETPE_SSH_KNOWN_HOSTS"
+          umask 077
+          mkdir -p "$RUNNER_TEMP/marketpe-ssh"
+          printf '%s\n' "$MARKETPE_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/marketpe-ssh/id_ed25519"
+          printf '%s\n' "$MARKETPE_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/marketpe-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/marketpe-ssh/id_ed25519" "$RUNNER_TEMP/marketpe-ssh/known_hosts"
+
+      - name: Upload and validate Admin release without activation
+        shell: bash
+        env:
+          RELEASE_SHA256: ${{ steps.archive.outputs.sha256 }}
+          MARKETPE_SSH_HOST: ${{ secrets.MARKETPE_SSH_HOST }}
+          MARKETPE_SSH_USER: ${{ secrets.MARKETPE_SSH_USER }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/marketpe-ssh/id_ed25519"
+          known_hosts="$RUNNER_TEMP/marketpe-ssh/known_hosts"
+          trap 'rm -f "$key" "$known_hosts"' EXIT
+          ssh_options=(-F /dev/null -i "$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$known_hosts")
+          target="${MARKETPE_SSH_USER}@${MARKETPE_SSH_HOST}"
+          ssh "${ssh_options[@]}" "$target" ping
+          cat "release/marketpe-admin-${GITHUB_SHA}.tar.gz" | ssh "${ssh_options[@]}" "$target" "upload admin ${GITHUB_SHA} ${RELEASE_SHA256}"
+          ssh "${ssh_options[@]}" "$target" "deploy admin ${GITHUB_SHA} ${RELEASE_SHA256} --dry-run"
+
+      - name: Remove temporary SSH material
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/marketpe-ssh"
