@@ -67,6 +67,7 @@ jobs:
 
       - name: Package production build
         run: |
+          set -euo pipefail
           mkdir -p release
           node --input-type=module <<'NODE'
           import { createHash } from "node:crypto";
@@ -81,8 +82,14 @@ jobs:
           NODE
           test -f dist/runtime-manifest.json
           tar -czf release/marketpe-admin-${GITHUB_SHA}.tar.gz dist/client dist/server dist/runtime-manifest.json
-          sha256sum release/*.tar.gz > release/SHA256SUMS
-          tar -tzf release/marketpe-admin-${GITHUB_SHA}.tar.gz | grep -Fx 'dist/runtime-manifest.json'
+          (
+            cd release
+            sha256sum "marketpe-admin-${GITHUB_SHA}.tar.gz" > SHA256SUMS
+          )
+          if ! tar -tzf "release/marketpe-admin-${GITHUB_SHA}.tar.gz" | awk '$0 == "dist/runtime-manifest.json" || $0 == "./dist/runtime-manifest.json" { found = 1 } END { exit !found }'; then
+            echo "::error::Admin archive is missing dist/runtime-manifest.json."
+            exit 1
+          fi
           du -sh release/*
 
       - name: Upload production artifact
@@ -117,14 +124,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="release/marketpe-admin-${GITHUB_SHA}.tar.gz"
-          test -f "$archive"
-          test -f release/SHA256SUMS
-          expected_sha256="$(awk -v file="$(basename "$archive")" '$2 == file { print $1 }' release/SHA256SUMS)"
+          fail() { echo "::error::$1" >&2; exit 1; }
+          release_dir="release"
+          archive_name="marketpe-admin-${GITHUB_SHA}.tar.gz"
+          archive="${release_dir}/${archive_name}"
+          checksum_file="${release_dir}/SHA256SUMS"
+          test -f "$archive" || fail "Missing expected Admin archive: ${archive_name}."
+          test -s "$checksum_file" || fail "Missing or empty Admin checksum file: SHA256SUMS."
+          test "$(wc -l < "$checksum_file")" -eq 1 || fail "Invalid Admin SHA256SUMS: expected exactly one archive entry."
+          expected_sha256="$(awk -v archive_name="$archive_name" 'NF == 2 && length($1) == 64 && $1 ~ /^[[:xdigit:]]+$/ { filename = $2; sub(/^\*/, "", filename); if (filename == archive_name) { count++; hash = tolower($1) } } END { if (count == 1) print hash; else exit 1 }' "$checksum_file")" || fail "Invalid or missing SHA256 entry for ${archive_name}."
+          test -n "$expected_sha256" || fail "Invalid or missing SHA256 entry for ${archive_name}."
           actual_sha256="$(sha256sum "$archive" | awk '{ print $1 }')"
-          test -n "$expected_sha256"
-          test "$actual_sha256" = "$expected_sha256"
-          tar -tzf "$archive" | grep -Fx 'dist/runtime-manifest.json'
+          test "$actual_sha256" = "$expected_sha256" || fail "SHA256 mismatch for ${archive_name}."
+          (cd "$release_dir" && sha256sum --check --status --strict SHA256SUMS) || fail "Strict SHA256 verification failed for ${archive_name}."
+          if ! tar -tzf "$archive" | awk '$0 == "dist/runtime-manifest.json" || $0 == "./dist/runtime-manifest.json" { found = 1 } END { exit !found }'; then
+            fail "Admin archive is missing dist/runtime-manifest.json."
+          fi
           printf 'sha256=%s\n' "$actual_sha256" >> "$GITHUB_OUTPUT"
 
       - name: Configure restricted SSH gateway access
