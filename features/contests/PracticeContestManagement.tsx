@@ -1,12 +1,13 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, CircleAlert, Pencil, Plus, RefreshCw } from "lucide-react";
+import { CircleAlert, Pencil, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ApiRequest } from "@/services/api-client";
+import { BulkScheduleDialog } from "./BulkScheduleDialog";
 import {
   createPracticeContest,
   formatPracticeDemoUsdt,
@@ -19,6 +20,15 @@ import {
   listPracticeContests,
   settlePracticeContest,
 } from "./practice-contest.api";
+
+
+const blankSettlement = () => ({
+  closingValue: "",
+  settlementNotes: "",
+  settlementSource: "",
+  sourceReference: "",
+  marketValueVerified: false,
+});
 
 const statuses: PracticeContestStatus[] = ["DRAFT", "SOON", "OPEN", "LIVE", "CLOSED", "SETTLED", "CANCELLED"];
 const nextStatus: Partial<Record<PracticeContestStatus, PracticeContestStatus>> = {
@@ -65,7 +75,7 @@ function isAuthorizationError(message: string) {
   return /administrator access|required|unauthorized|request failed/i.test(message);
 }
 
-export function PracticeContestManagement({ request, onBack }: { request: ApiRequest; onBack: () => void }) {
+export function PracticeContestManagement({ request, apiBase }: { request: ApiRequest; apiBase: string }) {
   const [filter, setFilter] = useState("ALL");
   const [contests, setContests] = useState<PracticeContest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,7 +85,13 @@ export function PracticeContestManagement({ request, onBack }: { request: ApiReq
   const [detail, setDetail] = useState<{ contest?: PracticeContest; timeline?: unknown[]; entries?: unknown[] } | null>(null);
   const [form, setForm] = useState<PracticeContestDraft>(blankDraft);
   const [submitting, setSubmitting] = useState(false);
-  const [settlement, setSettlement] = useState({ closingValue: "", settlementNotes: "" });
+
+
+ const [settlement, setSettlement] = useState(blankSettlement);
+const [settlementError, setSettlementError] = useState("");
+
+
+  const [bulkScheduleOpen, setBulkScheduleOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -99,7 +115,6 @@ export function PracticeContestManagement({ request, onBack }: { request: ApiReq
     live: contests.filter((contest) => contest.status === "LIVE").length,
   }), [contests]);
 
-  const openCreate = () => { setSelected(null); setForm(blankDraft()); setDialog("create"); };
   const openEdit = (contest: PracticeContest) => { setSelected(contest); setForm(asDraft(contest)); setDialog("edit"); };
   const openDetails = async (contest: PracticeContest) => {
     setSelected(contest); setDetail(null); setDialog("details");
@@ -119,37 +134,289 @@ export function PracticeContestManagement({ request, onBack }: { request: ApiReq
     finally { setSubmitting(false); }
   };
 
-  const advance = async (contest: PracticeContest) => {
-    const status = nextStatus[contest.status];
-    if (!status) return;
-    try { await updatePracticeContestStatus(request, contest.public_id, status); await load(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Practice contest status could not be updated."); }
-  };
+const advance = async (contest: PracticeContest) => {
+  if (contest.lifecycle_mode !== "MANUAL") {
+    return;
+  }
 
-  const settle = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!selected) return;
-    setSubmitting(true);
-    try {
-      await settlePracticeContest(request, selected.public_id, settlement.closingValue, settlement.settlementNotes);
-      setDialog(null);
-      setSettlement({ closingValue: "", settlementNotes: "" });
-      await load();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Practice contest could not be settled.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const status = nextStatus[contest.status];
+
+  if (!status) return;
+
+  try {
+    await updatePracticeContestStatus(
+      request,
+      contest.public_id,
+      status
+    );
+
+    await load();
+  } catch (caught) {
+    setError(
+      caught instanceof Error
+        ? caught.message
+        : "Practice contest status could not be updated."
+    );
+  }
+};
+
+ const settle = async (event: FormEvent) => {
+  event.preventDefault();
+
+  if (!selected || submitting) return;
+
+  setSettlementError("");
+  setSubmitting(true);
+
+  try {
+    await settlePracticeContest(
+      request,
+      selected.public_id,
+      settlement
+    );
+
+    setDialog(null);
+    setSettlement(blankSettlement());
+
+    await load();
+  } catch (caught) {
+    setSettlementError(
+      caught instanceof Error
+        ? caught.message
+        : "Practice contest could not be settled."
+    );
+  } finally {
+    setSubmitting(false);
+  }
+};
 
   return <main className="min-h-screen bg-[#f3f7f5] p-5 text-slate-950 md:p-8"><section className="mx-auto max-w-7xl">
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-6"><div><button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm font-bold text-emerald-700 hover:underline"><ArrowLeft size={16} /> Legacy contest operations</button><p className="mt-4 text-xs font-black uppercase tracking-[.16em] text-emerald-700">Practice domain</p><h1 className="mt-2 text-3xl font-black">Practice Contest Management</h1><p className="mt-2 text-sm text-slate-600">Demo USDT only. Real contests, settlement, payouts, and bulk scheduling are unavailable here.</p></div><div className="flex gap-2"><Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={16} className={loading ? "animate-spin" : ""} /> Refresh</Button><Button onClick={openCreate}><Plus size={16} /> Create Practice Contest</Button></div></div>
+    <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-6"><div><p className="text-xs font-black uppercase tracking-[.16em] text-emerald-700">Operations / contests</p><h1 className="mt-2 text-3xl font-black">Contest control room</h1><p className="mt-2 text-sm text-slate-600">Schedule Practice prediction contests with live index snapshots, exact Demo USDT amounts, and verified market settlement.</p></div><div className="flex flex-wrap items-center gap-2"><div className="flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-black"><span className="rounded-md bg-emerald-100 px-3 py-2 text-emerald-800">Practice · Demo USDT</span><span aria-disabled="true" className="cursor-not-allowed rounded-md px-3 py-2 text-slate-400">Real · Coming soon</span></div><Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw size={16} className={loading ? "animate-spin" : ""} /> Refresh</Button><Button className="bg-emerald-600 hover:bg-emerald-700" onClick={() => setBulkScheduleOpen(true)}>Schedule multiple</Button></div></div>
     <div className="mt-5 grid gap-3 sm:grid-cols-2"><Metric label="Open Practice contests" value={totals.open} /><Metric label="Live Practice contests" value={totals.live} /></div>
     {error && <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><div className="flex gap-2"><CircleAlert className="shrink-0" size={18} /><div><p className="font-bold">{isModeDisabled(error) ? "Practice contests are currently disabled." : isAuthorizationError(error) ? "Your Admin session is not authorized for this request." : "Practice contest request failed."}</p><p className="mt-1">{error}</p></div></div></div>}
-    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-wrap gap-2 border-b border-slate-100 p-4"><button type="button" onClick={() => setFilter("ALL")} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === "ALL" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>All</button>{statuses.map((status) => <button key={status} type="button" onClick={() => setFilter(status)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === status ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>{status}</button>)}</div><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Contest</TableHead><TableHead>Status</TableHead><TableHead>Schedule</TableHead><TableHead>Participation</TableHead><TableHead>Demo USDT</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{contests.map((contest) => { const editable = ["DRAFT", "SOON"].includes(contest.status) && contest.player_count === 0; const next = nextStatus[contest.status]; return <TableRow key={contest.public_id}><TableCell className="min-w-[220px]"><p className="font-bold">{contest.title}</p><p className="mt-1 max-w-[280px] truncate text-xs text-slate-500">{contest.question}</p></TableCell><TableCell><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{contest.status}</span></TableCell><TableCell className="min-w-[170px] text-xs text-slate-600">{contest.opens_at ? new Date(contest.opens_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Not scheduled"}</TableCell><TableCell>{contest.player_count} / {contest.player_capacity}</TableCell><TableCell className="min-w-[160px]"><p className="font-bold">{formatPracticeDemoUsdt(contest.prize_pool_credits)} Demo USDT</p><p className="text-xs text-slate-500">Entry {formatPracticeDemoUsdt(contest.entry_credits)} Demo USDT</p></TableCell><TableCell className="min-w-[260px] text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => void openDetails(contest)}>Details</Button><Button size="sm" variant="outline" disabled={!editable} title={editable ? "Edit contest" : "Only empty DRAFT or SOON contests can be edited"} onClick={() => openEdit(contest)}><Pencil size={14} /> Edit</Button>{next && <Button size="sm" variant="outline" onClick={() => void advance(contest)}>{next}</Button>}{contest.status === "CLOSED" && <Button size="sm" onClick={() => { setSelected(contest); setSettlement({ closingValue: "", settlementNotes: "" }); setDialog("settle"); }}>Settle</Button>}</div></TableCell></TableRow>; })}{!loading && contests.length === 0 && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">No Practice contests match this filter.</TableCell></TableRow>}{loading && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">Loading Practice contests…</TableCell></TableRow>}</TableBody></Table></div></section>
+    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-wrap gap-2 border-b border-slate-100 p-4"><button type="button" onClick={() => setFilter("ALL")} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === "ALL" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>All</button>{statuses.map((status) => <button key={status} type="button" onClick={() => setFilter(status)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === status ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>{status}</button>)}</div><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Contest</TableHead><TableHead>Status</TableHead><TableHead>Schedule</TableHead><TableHead>Participation</TableHead><TableHead>Demo USDT</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{contests.map((contest) => { const editable = ["DRAFT", "SOON"].includes(contest.status) && contest.player_count === 0; const next = contest.lifecycle_mode === "MANUAL" ? nextStatus[contest.status] : undefined;  return <TableRow key={contest.public_id}><TableCell className="min-w-[220px]"><p className="font-bold">{contest.title}</p><p className="mt-1 max-w-[280px] truncate text-xs text-slate-500">{contest.question}</p></TableCell><TableCell><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{contest.status}</span></TableCell><TableCell className="min-w-[170px] text-xs text-slate-600">{contest.opens_at ? new Date(contest.opens_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Not scheduled"}</TableCell><TableCell>{contest.player_count} / {contest.player_capacity}</TableCell><TableCell className="min-w-[160px]"><p className="font-bold">{formatPracticeDemoUsdt(contest.prize_pool_credits)} Demo USDT</p><p className="text-xs text-slate-500">Entry {formatPracticeDemoUsdt(contest.entry_credits)} Demo USDT</p></TableCell><TableCell className="min-w-[260px] text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => void openDetails(contest)}>Details</Button><Button size="sm" variant="outline" disabled={!editable} title={editable ? "Edit contest" : "Only empty DRAFT or SOON contests can be edited"} onClick={() => openEdit(contest)}><Pencil size={14} /> Edit</Button>{next && <Button size="sm" variant="outline" onClick={() => void advance(contest)}>{next}</Button>}{contest.status === "CLOSED" && <Button size="sm" onClick={() => { setSelected(contest);
+      setSettlement(blankSettlement());
+setSettlementError(""); setDialog("settle"); }}>Settle</Button>}</div></TableCell></TableRow>; })}{!loading && contests.length === 0 && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">No Practice contests match this filter.</TableCell></TableRow>}{loading && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">Loading Practice contests…</TableCell></TableRow>}</TableBody></Table></div></section>
+    <BulkScheduleDialog open={bulkScheduleOpen} onOpenChange={setBulkScheduleOpen} request={request} apiBase={apiBase} onCreated={() => void load()} />
     <ContestFormDialog open={dialog === "create" || dialog === "edit"} editing={dialog === "edit"} form={form} setForm={setForm} submitting={submitting} onSubmit={save} onOpenChange={(open) => !open && setDialog(null)} />
     <Dialog open={dialog === "details"} onOpenChange={(open) => !open && setDialog(null)}><DialogContent><DialogHeader><DialogTitle>{detail?.contest?.title || selected?.title || "Practice contest details"}</DialogTitle><DialogDescription>Read-only Practice domain information.</DialogDescription></DialogHeader>{detail?.contest ? <div className="space-y-3 text-sm"><p>{detail.contest.question}</p><p><b>Prize pool:</b> {formatPracticeDemoUsdt(detail.contest.prize_pool_credits)} Demo USDT</p><p><b>Entry fee:</b> {formatPracticeDemoUsdt(detail.contest.entry_credits)} Demo USDT</p><p><b>Participants:</b> {detail.contest.player_count} / {detail.contest.player_capacity}</p><p><b>Lifecycle events:</b> {detail.timeline?.length || 0}</p></div> : <p className="text-sm text-slate-500">Loading verified contest details…</p>}</DialogContent></Dialog>
-    <Dialog open={dialog === "settle"} onOpenChange={(open) => !open && setDialog(null)}><DialogContent><DialogHeader><DialogTitle>Settle Practice contest</DialogTitle><DialogDescription>Enter the verified closing value. This finalizes every active entry, calculates Demo USDT rewards, and cannot be undone.</DialogDescription></DialogHeader><form onSubmit={settle} className="space-y-4"><label className="block text-sm font-bold text-slate-700">Verified closing value<Input className="mt-1.5" inputMode="decimal" value={settlement.closingValue} onChange={(event) => setSettlement({ ...settlement, closingValue: event.target.value })} placeholder="25000.0000" required /></label><label className="block text-sm font-bold text-slate-700">Settlement note<Input className="mt-1.5" value={settlement.settlementNotes} onChange={(event) => setSettlement({ ...settlement, settlementNotes: event.target.value })} placeholder="Verified market reference" /></label><DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={submitting}>{submitting ? "Settling…" : "Settle contest"}</Button></DialogFooter></form></DialogContent></Dialog>
+
+
+    <Dialog
+  open={dialog === "settle"}
+  onOpenChange={(open) => {
+    if (!open && !submitting) setDialog(null);
+  }}
+>
+  <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+    <DialogHeader>
+      <DialogTitle>Resolve Contest Settlement</DialogTitle>
+
+      <DialogDescription>
+        Verify the market result before finalizing
+        Practice contest rewards.
+      </DialogDescription>
+    </DialogHeader>
+
+    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+      <p className="font-bold text-slate-900">
+        {selected?.title}
+      </p>
+
+      <div className="mt-3 flex items-center justify-between">
+        <span className="text-xs text-slate-500">
+          Contest status
+        </span>
+
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-700">
+          {selected?.status}
+        </span>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <span className="text-xs text-slate-500">
+          Target time (IST)
+        </span>
+
+        <span className="text-right text-xs font-semibold">
+          {selected?.closes_at
+            ? new Date(selected.closes_at).toLocaleString(
+                "en-IN",
+                { timeZone: "Asia/Kolkata" }
+              )
+            : "Not available"}
+        </span>
+      </div>
+
+      <div className="mt-2 flex items-center justify-between">
+        <span className="text-xs text-slate-500">
+          Participants
+        </span>
+
+        <span className="text-xs font-semibold">
+          {selected?.player_count} / {selected?.player_capacity}
+        </span>
+      </div>
+    </div>
+
+    <form onSubmit={settle} className="space-y-4">
+
+      <label className="block text-sm font-bold text-slate-700">
+        Final market value *
+
+        <Input
+          className="mt-1.5"
+          inputMode="decimal"
+          value={settlement.closingValue}
+          onChange={(event) =>
+            setSettlement({
+              ...settlement,
+              closingValue: event.target.value,
+              marketValueVerified: false,
+            })
+          }
+          placeholder="25728.5500"
+          disabled={submitting}
+          required
+        />
+      </label>
+
+      <label className="block text-sm font-bold text-slate-700">
+        Market data source *
+
+        <select
+          className="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
+          value={settlement.settlementSource}
+          onChange={(event) =>
+            setSettlement({
+              ...settlement,
+              settlementSource: event.target.value,
+              marketValueVerified: false,
+            })
+          }
+          disabled={submitting}
+          required
+        >
+          <option value="">Select market source</option>
+          <option value="NSE">NSE</option>
+          <option value="BSE">BSE</option>
+          <option value="DHAN">Dhan Market Data</option>
+          <option value="OTHER">Other verified source</option>
+        </select>
+      </label>
+
+      <label className="block text-sm font-bold text-slate-700">
+        Source reference *
+
+        <Input
+          className="mt-1.5"
+          value={settlement.sourceReference}
+          onChange={(event) =>
+            setSettlement({
+              ...settlement,
+              sourceReference: event.target.value,
+              marketValueVerified: false,
+            })
+          }
+          placeholder="Official URL or provider reference"
+          maxLength={500}
+          disabled={submitting}
+          required
+        />
+      </label>
+
+      <label className="block text-sm font-bold text-slate-700">
+        Manual settlement reason *
+
+        <textarea
+          className="mt-1.5 min-h-[90px] w-full resize-y rounded-md border border-slate-200 p-3 text-sm"
+          value={settlement.settlementNotes}
+          onChange={(event) =>
+            setSettlement({
+              ...settlement,
+              settlementNotes: event.target.value,
+            })
+          }
+          placeholder="Explain why manual settlement is required..."
+          minLength={10}
+          maxLength={1000}
+          disabled={submitting}
+          required
+        />
+      </label>
+
+      <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3">
+        <input
+          type="checkbox"
+          className="mt-1 h-4 w-4 accent-emerald-600"
+          checked={settlement.marketValueVerified}
+          onChange={(event) =>
+            setSettlement({
+              ...settlement,
+              marketValueVerified: event.target.checked,
+            })
+          }
+          disabled={submitting}
+          required
+        />
+
+        <span className="text-sm text-slate-700">
+          I have verified the market value for the
+          scheduled target time.
+        </span>
+      </label>
+
+      <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+        <CircleAlert size={18} className="shrink-0" />
+
+        <p>
+          Settlement finalizes rankings and distributes
+          Demo USDT rewards. This action cannot be undone
+          through this dialog.
+        </p>
+      </div>
+
+      {settlementError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
+        >
+          {settlementError}
+        </div>
+      )}
+
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={submitting}
+          onClick={() => setDialog(null)}
+        >
+          Cancel
+        </Button>
+
+        <Button
+          type="submit"
+          className="bg-emerald-600 hover:bg-emerald-700"
+          disabled={
+            submitting ||
+            !settlement.marketValueVerified ||
+            !settlement.closingValue.trim() ||
+            !settlement.settlementSource ||
+            !settlement.sourceReference.trim() ||
+            settlement.settlementNotes.trim().length < 10
+          }
+        >
+          {submitting
+            ? "Settling..."
+            : "Confirm Manual Settlement"}
+        </Button>
+      </DialogFooter>
+
+    </form>
+  </DialogContent>
+</Dialog>
+
   </section></main>;
 }
 
