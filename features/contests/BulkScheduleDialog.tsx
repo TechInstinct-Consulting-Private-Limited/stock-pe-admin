@@ -113,12 +113,14 @@ useEffect(() => {
 
   let active = true;
 
-  setPreviewLoading(true);
-  setPreviewError("");
-  setSchedulePreview(null);
-  setValidatedInput(null);
-
   const timer = setTimeout(async () => {
+    if (!active) return;
+
+    setPreviewLoading(true);
+    setPreviewError("");
+    setSchedulePreview(null);
+    setValidatedInput(null);
+
     try {
       const result = await previewPracticeBulkSchedule(
         request,
@@ -167,10 +169,17 @@ const preview = previewReady
     return query ? instruments.filter((item) => `${item.name} ${item.instrumentCode}`.toLowerCase().includes(query)) : instruments;
   }, [instruments, searchQuery]);
   const update = (key: keyof typeof form, value: string) => setForm((previous) => ({ ...previous, [key]: value }));
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) setSearchQuery("");
-    onOpenChange(nextOpen);
-  };
+const handleOpenChange = (nextOpen: boolean) => {
+  if (!nextOpen) {
+    setSearchQuery("");
+    setSchedulePreview(null);
+    setValidatedInput(null);
+    setPreviewError("");
+    setPreviewLoading(false);
+  }
+
+  onOpenChange(nextOpen);
+};
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
