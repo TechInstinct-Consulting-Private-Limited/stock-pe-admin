@@ -81,7 +81,7 @@ export default function Home() {
 
   if (!mounted) return <div className="min-h-screen bg-[#071d1a]" />;
   if (!authenticated) return <LoginScreen mobile={mobile} setMobile={setMobile} password={password} setPassword={setPassword} onLogin={login} />;
-  if (activePage === "practiceContests") return <PracticeContestManagement request={request} onBack={() => navigateTo("contests")} />;
+ if (activePage === "practiceContests") return <PracticeContestManagement request={request} apiBase={apiBase} />;
   if (contestId) return <ContestDetailsPage publicId={contestId} request={request} onBack={closeContest} />;
   if (userId) return <User360PreviewPage user={adminUsers.find((user) => user.id === userId)} request={request} onBack={closeUser} />;
   if (activePage === "notifications") return <NotificationsPage request={request} onBack={() => navigateTo("contests")} />;
