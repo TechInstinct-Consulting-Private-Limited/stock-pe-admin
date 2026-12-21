@@ -9,6 +9,35 @@ export type PracticeContestStatus =
   | "SETTLED"
   | "CANCELLED";
 
+
+
+export type PracticeWinnerPolicy =
+  | "LEGACY_CLOSEST_V1"
+  | "ACCURACY_HYBRID_V2";
+
+export type PracticePrizeTier = {
+  label: string;
+  startRank: number;
+  endRank: number;
+  percent: number;
+};
+
+export type PracticeWinnerConfiguration = {
+  winnerPolicy: PracticeWinnerPolicy;
+  minimumParticipants: string | null;
+  maxPredictionErrorBps: string | null;
+  maxPaidWinners: string | null;
+  prizeDistribution?: PracticePrizeTier[];
+};
+
+export type PracticeWinnerPayload = {
+  winnerPolicy: PracticeWinnerPolicy;
+  minimumParticipants: number | null;
+  maxPredictionErrorBps: number | null;
+  maxPaidWinners: number | null;
+  prizeDistribution?: PracticePrizeTier[];
+};
+
 export type PracticeContest = {
   public_id: string;
   title: string;
@@ -25,41 +54,100 @@ export type PracticeContest = {
   live_at?: string | null;
   closes_at?: string | null;
   settlement_source?: string | null;
-  prize_distribution?: unknown;
+  settlement_value?: string | null;
+  settled_at?: string | null;
+  settlement_notes?: string | null;
+  prize_distribution?: PracticePrizeTier[] | null;
+
+  winner_policy?: PracticeWinnerPolicy;
+  minimum_participants?: number | null;
+  max_prediction_error_bps?: number | null;
+  max_paid_winners?: number | null;
+
+  eligible_player_count?: number | null;
+  paid_winner_count?: number | null;
+
+  distributed_prize_atomic?: string | null;
+  unallocated_prize_atomic?: string | null;
+
+  distributed_prize_credits?: string | null;
+  unallocated_prize_credits?: string | null;
+
+  settlement_outcome?: string | null;
+  cancelled_at?: string | null;
+  cancelled_reason?: string | null;
 };
 
-export type PracticeContestDraft = {
-  publicId: string;
-  title: string;
-  question: string;
-  instrumentCode: string;
-  entryCredits: string;
-  prizePoolCredits: string;
-  playerCapacity: string;
-  lifecycleMode: "MANUAL" | "SCHEDULED";
-  contestType: string;
-  opensAt: string;
-  liveAt: string;
-  closesAt: string;
-  settlementSource: string;
-  status: "DRAFT" | "SOON";
-  currency: "DEMO_USDT";
+
+export type PracticeContestEntry = {
+  id: string | number;
+  mobile: string;
+  status: string;
+  entry_credits: string;
+  prediction_value: string | number | null;
+  reward_credits: string;
+  settlement_rank: number | null;
+  prediction_error?: string | null;
+  winner_eligible?: boolean | null;
+  joined_at: string;
 };
 
-export type PracticeBulkScheduleInput = {
-  instrumentCode: string;
-  startDate: string;
-  tradingDays: number;
-  contestType?: "DAY_OPEN" | "ONE_HOUR" | "MIDDAY" | "CLOSING" | "NEXT_DAY_CLOSE";
-  opensTime: string;
-  liveTime: string;
-  closesTime: string;
-  entryCredits: string;
-  prizePoolCredits: string;
-  playerCapacity: number;
-  excludedDates: string[];
-  settlementSource: string;
+export type PracticeContestDetails = {
+  contest?: PracticeContest;
+  entries?: PracticeContestEntry[];
+  timeline?: unknown[];
 };
+
+export type PracticeContestDraft =
+  PracticeWinnerConfiguration & {
+    publicId: string;
+    title: string;
+    question: string;
+    instrumentCode: string;
+    entryCredits: string;
+    prizePoolCredits: string;
+    playerCapacity: string;
+    lifecycleMode: "MANUAL" | "SCHEDULED";
+    contestType: string;
+    opensAt: string;
+    liveAt: string;
+    closesAt: string;
+    settlementSource: string;
+    status: "DRAFT" | "SOON";
+    currency: "DEMO_USDT";
+  };
+
+export type PracticeContestSaveInput =
+  Omit<
+    PracticeContestDraft,
+    keyof PracticeWinnerConfiguration
+  > & PracticeWinnerPayload;
+
+export type PracticeBulkScheduleInput =
+  Partial<PracticeWinnerPayload> & {
+    instrumentCode: string;
+    startDate: string;
+    tradingDays: number;
+
+    contestType?:
+      | "DAY_OPEN"
+      | "ONE_HOUR"
+      | "MIDDAY"
+      | "CLOSING"
+      | "NEXT_DAY_CLOSE";
+
+    opensTime: string;
+    liveTime: string;
+    closesTime: string;
+    entryCredits: string;
+    prizePoolCredits: string;
+    playerCapacity: number;
+    excludedDates: string[];
+    settlementSource: string;
+  };
+
+
+
 
 
 export type PracticeSchedulePreviewInput = Pick<
@@ -120,7 +208,7 @@ export function formatPracticeDemoUsdt(value: string): string {
   return `${grouped}.${fraction}`;
 }
 
-function assertDraftAmounts(draft: PracticeContestDraft) {
+function assertDraftAmounts(draft: PracticeContestSaveInput) {
   if (draft.currency !== "DEMO_USDT") {
     throw new Error("Practice contests require Demo USDT.");
   }
@@ -140,18 +228,28 @@ export function listPracticeContests(request: ApiRequest, status = "ALL") {
   );
 }
 
-export function getPracticeContestDetails(request: ApiRequest, publicId: string) {
-  return request<{ contest?: PracticeContest; entries?: unknown[]; timeline?: unknown[] }>(
+export function getPracticeContestDetails(
+  request: ApiRequest,
+  publicId: string
+) {
+  return request<PracticeContestDetails>(
     `${basePath}/${encodeURIComponent(publicId)}/details`
   );
 }
 
-export function createPracticeContest(request: ApiRequest, draft: PracticeContestDraft) {
+export function createPracticeContest(
+  request: ApiRequest,
+  draft: PracticeContestSaveInput
+) {
   assertDraftAmounts(draft);
-  return request<{ contest?: PracticeContest }>(basePath, {
-    method: "POST",
-    body: JSON.stringify(draft),
-  });
+
+  return request<{ contest?: PracticeContest }>(
+    basePath,
+    {
+      method: "POST",
+      body: JSON.stringify(draft),
+    }
+  );
 }
 
 export function createPracticeBulkScheduledContests(request: ApiRequest, input: PracticeBulkScheduleInput) {
@@ -179,11 +277,19 @@ export function previewPracticeBulkSchedule(
   );
 }
 
-export function updatePracticeContest(request: ApiRequest, publicId: string, draft: PracticeContestDraft) {
+export function updatePracticeContest(
+  request: ApiRequest,
+  publicId: string,
+  draft: PracticeContestSaveInput
+) {
   assertDraftAmounts(draft);
+
   return request<{ contest?: PracticeContest }>(
     `${basePath}/${encodeURIComponent(publicId)}`,
-    { method: "PUT", body: JSON.stringify(draft) }
+    {
+      method: "PUT",
+      body: JSON.stringify(draft),
+    }
   );
 }
 
