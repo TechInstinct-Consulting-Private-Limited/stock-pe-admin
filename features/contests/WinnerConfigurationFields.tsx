@@ -18,6 +18,7 @@ type Props = {
     value: PracticeWinnerConfiguration
   ) => void;
   disabled?: boolean;
+  embedded?: boolean;
 };
 
 export function WinnerConfigurationFields({
@@ -25,6 +26,7 @@ export function WinnerConfigurationFields({
   playerCapacity,
   onChange,
   disabled = false,
+  embedded = false,
 }: Props) {
   const tiers = value.prizeDistribution ?? [];
 
@@ -106,8 +108,15 @@ export function WinnerConfigurationFields({
   }
 
   return (
-    <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4">
+      <section
+        className={
+          embedded
+            ? "space-y-4"
+            : "space-y-4 rounded-2xl border border-slate-200 bg-white p-4"
+        }
+      >
 
+    {!embedded && (
       <div className="flex items-start gap-3">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-100 text-emerald-700">
           <ShieldCheck size={20} />
@@ -115,7 +124,7 @@ export function WinnerConfigurationFields({
 
         <div>
           <h3 className="font-bold text-slate-900">
-            Winner Eligibility & Prize Rules
+            Winner Eligibility &amp; Prize Rules
           </h3>
 
           <p className="mt-1 text-xs text-slate-500">
@@ -123,6 +132,7 @@ export function WinnerConfigurationFields({
           </p>
         </div>
       </div>
+    )}
 
       {disabled && (
         <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">

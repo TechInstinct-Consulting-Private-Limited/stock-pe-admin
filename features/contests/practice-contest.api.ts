@@ -48,6 +48,8 @@ export type PracticeContest = {
   player_capacity: number;
   player_count: number;
   instrument_code?: string;
+  instrument_name?: string;
+  created_at?: string | null;
   lifecycle_mode?: "MANUAL" | "SCHEDULED";
   contest_type?: string;
   opens_at?: string | null;
@@ -123,11 +125,23 @@ export type PracticeContestSaveInput =
     keyof PracticeWinnerConfiguration
   > & PracticeWinnerPayload;
 
+export type PracticeScheduleWindow =
+  | {
+      tradingDays: number;
+      endDate?: never;
+      allowStartedEntries?: false;
+    }
+  | {
+      tradingDays?: never;
+      endDate: string;
+      allowStartedEntries?: boolean;
+    };
+
 export type PracticeBulkScheduleInput =
-  Partial<PracticeWinnerPayload> & {
+  Partial<PracticeWinnerPayload> &
+  PracticeScheduleWindow & {
     instrumentCode: string;
     startDate: string;
-    tradingDays: number;
 
     contestType?:
       | "DAY_OPEN"
@@ -150,16 +164,17 @@ export type PracticeBulkScheduleInput =
 
 
 
-export type PracticeSchedulePreviewInput = Pick<
-  PracticeBulkScheduleInput,
-  | "startDate"
-  | "tradingDays"
-  | "contestType"
-  | "opensTime"
-  | "liveTime"
-  | "closesTime"
-  | "excludedDates"
->;
+export type PracticeSchedulePreviewInput =
+  PracticeScheduleWindow &
+  Pick<
+    PracticeBulkScheduleInput,
+    | "startDate"
+    | "contestType"
+    | "opensTime"
+    | "liveTime"
+    | "closesTime"
+    | "excludedDates"
+  >;
 
 export type PracticeSchedulePreview = {
   items: Array<{
