@@ -9,6 +9,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { ApiRequest } from "@/services/api-client";
 import { BulkScheduleDialog } from "./BulkScheduleDialog";
 import {
+  contestTypeLabel, defaultContestListFilters, filterPracticeContestList,
+  formatContestDate, invalidContestDateRange,
+} from "./practice-contest-list";
+import type { ContestListFilters } from "./practice-contest-list";
+import {
   createPracticeContest,
   formatPracticeDemoUsdt,
   getPracticeContestDetails,
@@ -45,6 +50,16 @@ const blankSettlement = () => ({
 });
 
 const statuses: PracticeContestStatus[] = ["DRAFT", "SOON", "OPEN", "LIVE", "CLOSED", "SETTLED", "CANCELLED"];
+const filterSelectClass = "mt-1.5 h-9 w-full rounded-md border border-slate-200 bg-white px-3 text-sm font-normal text-slate-900";
+const statusTone: Record<PracticeContestStatus, string> = {
+  DRAFT: "bg-slate-100 text-slate-700",
+  SOON: "bg-amber-100 text-amber-800",
+  OPEN: "bg-emerald-100 text-emerald-800",
+  LIVE: "bg-blue-100 text-blue-800",
+  CLOSED: "bg-slate-200 text-slate-800",
+  SETTLED: "bg-teal-100 text-teal-800",
+  CANCELLED: "bg-rose-100 text-rose-800",
+};
 const nextStatus: Partial<Record<PracticeContestStatus, PracticeContestStatus>> = {
   DRAFT: "SOON", SOON: "OPEN", OPEN: "LIVE", LIVE: "CLOSED",
 };
@@ -135,7 +150,10 @@ function isAuthorizationError(message: string) {
 }
 
 export function PracticeContestManagement({ request, apiBase }: { request: ApiRequest; apiBase: string }) {
-  const [filter, setFilter] = useState("ALL");
+  const [filters, setFilters] = useState(defaultContestListFilters);
+  const [latestCreatedIds, setLatestCreatedIds] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [contests, setContests] = useState<PracticeContest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -158,7 +176,7 @@ const [settlementError, setSettlementError] = useState("");
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await listPracticeContests(request, filter);
+      const data = await listPracticeContests(request, "ALL");
       setContests(data.contests || []);
       setError("");
     } catch (caught) {
@@ -166,16 +184,57 @@ const [settlementError, setSettlementError] = useState("");
     } finally {
       setLoading(false);
     }
-  }, [filter, request]);
+  }, [request]);
 
   useEffect(() => {
     void Promise.resolve().then(load);
   }, [load]);
 
-  const totals = useMemo(() => ({
-    open: contests.filter((contest) => contest.status === "OPEN").length,
-    live: contests.filter((contest) => contest.status === "LIVE").length,
-  }), [contests]);
+  const totals = useMemo(() => {
+    const counts: Record<PracticeContestStatus, number> = {
+      DRAFT: 0, SOON: 0, OPEN: 0, LIVE: 0, CLOSED: 0, SETTLED: 0, CANCELLED: 0,
+    };
+    for (const contest of contests) {
+      if (Object.prototype.hasOwnProperty.call(counts, contest.status)) counts[contest.status]++;
+    }
+    return counts;
+  }, [contests]);
+
+  const filterOptions = useMemo(() => {
+    const instruments = new Map<string, string>();
+    const types = new Set<string>();
+    for (const contest of contests) {
+      if (contest.instrument_code) instruments.set(contest.instrument_code, contest.instrument_name || contest.instrument_code);
+      if (contest.contest_type) types.add(contest.contest_type);
+    }
+    return {
+      instruments: [...instruments].sort((a, b) => a[1].localeCompare(b[1])),
+      types: [...types].sort((a, b) => contestTypeLabel(a).localeCompare(contestTypeLabel(b))),
+    };
+  }, [contests]);
+  const latestIdSet = useMemo(() => new Set(latestCreatedIds), [latestCreatedIds]);
+  const filteredContests = useMemo(
+    () => filterPracticeContestList(contests, filters, latestCreatedIds),
+    [contests, filters, latestCreatedIds],
+  );
+  const pageCount = Math.max(1, Math.ceil(filteredContests.length / pageSize));
+  const currentPage = Math.min(page, pageCount);
+  const pageContests = filteredContests.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const updateFilters = (changes: Partial<ContestListFilters>) => {
+    setFilters((previous) => ({ ...previous, ...changes }));
+    setPage(1);
+  };
+  const clearFilters = () => {
+    setFilters(defaultContestListFilters());
+    setPage(1);
+  };
+  const focusCreatedContests = (publicIds: string[]) => {
+    const ids = [...new Set(publicIds.filter((id) => typeof id === "string" && id.length > 0))];
+    setLatestCreatedIds(ids);
+    setFilters({ ...defaultContestListFilters(), latestOnly: ids.length > 0 });
+    setPage(1);
+  };
 
 const openEdit = (contest: PracticeContest) => {
   try {
@@ -245,10 +304,11 @@ const save = async (event: FormEvent) => {
     };
 
     if (dialog === "create") {
-      await createPracticeContest(
+      const result = await createPracticeContest(
         request,
         payload
       );
+      focusCreatedContests(result.contest?.public_id ? [result.contest.public_id] : []);
     } else if (dialog === "edit" && selected) {
       await updatePracticeContest(
         request,
@@ -349,12 +409,164 @@ const advance = async (contest: PracticeContest) => {
 </Button>
 
       <Button className="bg-emerald-600 hover:bg-emerald-700" onClick={() => setBulkScheduleOpen(true)}>Schedule multiple</Button></div></div>
-    <div className="mt-5 grid gap-3 sm:grid-cols-2"><Metric label="Open Practice contests" value={totals.open} /><Metric label="Live Practice contests" value={totals.live} /></div>
+    <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      <Metric label="Total contests" value={contests.length} />
+      <Metric label="Upcoming" value={totals.SOON} />
+      <Metric label="Open" value={totals.OPEN} />
+      <Metric label="Live" value={totals.LIVE} />
+      <Metric label="Closed" value={totals.CLOSED} />
+      <Metric label="Settled" value={totals.SETTLED} />
+    </div>
     {error && <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><div className="flex gap-2"><CircleAlert className="shrink-0" size={18} /><div><p className="font-bold">{isModeDisabled(error) ? "Practice contests are currently disabled." : isAuthorizationError(error) ? "Your Admin session is not authorized for this request." : "Practice contest request failed."}</p><p className="mt-1">{error}</p></div></div></div>}
-    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"><div className="flex flex-wrap gap-2 border-b border-slate-100 p-4"><button type="button" onClick={() => setFilter("ALL")} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === "ALL" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>All</button>{statuses.map((status) => <button key={status} type="button" onClick={() => setFilter(status)} className={`rounded-full px-3 py-1.5 text-xs font-bold ${filter === status ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600"}`}>{status}</button>)}</div><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Contest</TableHead><TableHead>Status</TableHead><TableHead>Schedule</TableHead><TableHead>Participation</TableHead><TableHead>Demo USDT</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader><TableBody>{contests.map((contest) => { const editable = ["DRAFT", "SOON"].includes(contest.status) && contest.player_count === 0; const next = contest.lifecycle_mode === "MANUAL" ? nextStatus[contest.status] : undefined;  return <TableRow key={contest.public_id}><TableCell className="min-w-[220px]"><p className="font-bold">{contest.title}</p><p className="mt-1 max-w-[280px] truncate text-xs text-slate-500">{contest.question}</p></TableCell><TableCell><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold">{contest.status}</span></TableCell><TableCell className="min-w-[170px] text-xs text-slate-600">{contest.opens_at ? new Date(contest.opens_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Not scheduled"}</TableCell><TableCell>{contest.player_count} / {contest.player_capacity}</TableCell><TableCell className="min-w-[160px]"><p className="font-bold">{formatPracticeDemoUsdt(contest.prize_pool_credits)} Demo USDT</p><p className="text-xs text-slate-500">Entry {formatPracticeDemoUsdt(contest.entry_credits)} Demo USDT</p></TableCell><TableCell className="min-w-[260px] text-right"><div className="flex justify-end gap-2"><Button size="sm" variant="outline" onClick={() => void openDetails(contest)}>Details</Button><Button size="sm" variant="outline" disabled={!editable} title={editable ? "Edit contest" : "Only empty DRAFT or SOON contests can be edited"} onClick={() => openEdit(contest)}><Pencil size={14} /> Edit</Button>{next && <Button size="sm" variant="outline" onClick={() => void advance(contest)}>{next}</Button>}{contest.status === "CLOSED" && <Button size="sm" onClick={() => { setSelected(contest);
-      setSettlement(blankSettlement());
-setSettlementError(""); setDialog("settle"); }}>Settle</Button>}</div></TableCell></TableRow>; })}{!loading && contests.length === 0 && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">No Practice contests match this filter.</TableCell></TableRow>}{loading && <TableRow><TableCell colSpan={6} className="py-12 text-center text-slate-500">Loading Practice contests…</TableCell></TableRow>}</TableBody></Table></div></section>
-    <BulkScheduleDialog open={bulkScheduleOpen} onOpenChange={setBulkScheduleOpen} request={request} apiBase={apiBase} onCreated={() => void load()} />
+    <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4">
+        <div>
+          <h2 className="text-lg font-black">Practice contests</h2>
+          <p className="text-xs text-slate-500">All dates and times are in IST (Asia/Kolkata).</p>
+        </div>
+        <Button type="button" size="sm" variant="outline" onClick={clearFilters}>Clear filters</Button>
+      </div>
+      {latestCreatedIds.length > 0 && (
+        <div className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+          <div>
+            <p className="text-sm font-bold text-emerald-900">Latest creation: {latestCreatedIds.length} contest(s)</p>
+            <p className="text-xs text-emerald-800">{filters.latestOnly ? "Showing contests from your latest creation." : "Newly created contests are highlighted in the list."}</p>
+          </div>
+          <Button type="button" size="sm" variant={filters.latestOnly ? "outline" : "default"} onClick={() => {
+            setFilters({ ...defaultContestListFilters(), latestOnly: !filters.latestOnly });
+            setPage(1);
+          }}>{filters.latestOnly ? "Show all contests" : "View created contests"}</Button>
+        </div>
+      )}
+      <div className="space-y-3 border-b border-slate-100 p-4">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <label className="block text-xs font-bold text-slate-600">
+            Search contests
+            <Input className="mt-1.5 w-full" placeholder="Name, index or contest ID" value={filters.search}
+              onChange={(event) => updateFilters({ search: event.target.value })} />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Market index
+            <select className={filterSelectClass} value={filters.instrument} onChange={(event) => updateFilters({ instrument: event.target.value })}>
+              <option value="">All indices</option>
+              {filterOptions.instruments.map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Contest type
+            <select className={filterSelectClass} value={filters.type} onChange={(event) => updateFilters({ type: event.target.value })}>
+              <option value="">All contest types</option>
+              {filterOptions.types.map((type) => <option key={type} value={type}>{contestTypeLabel(type)}</option>)}
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Sort by
+            <select className={filterSelectClass} value={filters.sort} onChange={(event) => updateFilters({ sort: event.target.value as ContestListFilters["sort"] })}>
+              <option value="created-desc">Newest created first</option>
+              <option value="created-asc">Oldest created first</option>
+              <option value="target-asc">Earliest target first</option>
+              <option value="target-desc">Latest target first</option>
+            </select>
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Created from
+            <Input className="mt-1.5 w-full" type="date" value={filters.createdFrom} onChange={(event) => updateFilters({ createdFrom: event.target.value })} />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Created to
+            <Input className="mt-1.5 w-full" type="date" value={filters.createdTo} onChange={(event) => updateFilters({ createdTo: event.target.value })} />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Target from
+            <Input className="mt-1.5 w-full" type="date" value={filters.targetFrom} onChange={(event) => updateFilters({ targetFrom: event.target.value })} />
+          </label>
+          <label className="block text-xs font-bold text-slate-600">
+            Target to
+            <Input className="mt-1.5 w-full" type="date" value={filters.targetTo} onChange={(event) => updateFilters({ targetTo: event.target.value })} />
+          </label>
+        </div>
+        {invalidContestDateRange(filters) && <p role="alert" className="text-xs font-semibold text-rose-700">Date range start must not be after its end.</p>}
+      </div>
+      <div className="flex flex-wrap gap-2 border-b border-slate-100 p-4">
+        {(["ALL", ...statuses] as const).map((status) => (
+          <button key={status} type="button" aria-pressed={filters.status === status}
+            onClick={() => updateFilters({ status })}
+            className={`rounded-full px-3 py-1.5 text-xs font-bold ${filters.status === status ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-emerald-50"}`}>
+            {status === "ALL" ? "All" : status} <span className="ml-1 opacity-80">{status === "ALL" ? contests.length : totals[status]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="overflow-x-auto">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Contest / ID</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead>Created on</TableHead>
+              <TableHead>Target date / schedule</TableHead>
+              <TableHead>Participation</TableHead>
+              <TableHead>Demo USDT</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading ? <TableRow><TableCell colSpan={7} className="py-12 text-center text-slate-500">Loading Practice contests...</TableCell></TableRow>
+              : pageContests.length === 0 ? <TableRow><TableCell colSpan={7} className="py-12 text-center text-slate-500">No Practice contests match these filters.</TableCell></TableRow>
+              : pageContests.map((contest) => {
+                const editable = ["DRAFT", "SOON"].includes(contest.status) && contest.player_count === 0;
+                const next = contest.lifecycle_mode === "MANUAL" ? nextStatus[contest.status] : undefined;
+                const newlyCreated = latestIdSet.has(contest.public_id);
+                return (
+                  <TableRow key={contest.public_id} className={newlyCreated ? "bg-emerald-50/60" : undefined}>
+                    <TableCell className="min-w-[190px] align-top">
+                      <p className="font-bold">{contest.title}</p>
+                      <p className="mt-1 text-xs text-slate-500">{contestTypeLabel(contest.contest_type)}</p>
+                      <p className="mt-1 max-w-[235px] break-all font-mono text-[11px] text-slate-500">{contest.public_id}</p>
+                      {newlyCreated && <span className="mt-1 inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">Newly created</span>}
+                    </TableCell>
+                    <TableCell className="align-top">
+                      <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-bold ${statusTone[contest.status] || "bg-slate-100 text-slate-700"}`}>{contest.status}</span>
+                    </TableCell>
+                    <TableCell className="min-w-[140px] align-top text-xs font-semibold text-slate-700">{formatContestDate(contest.created_at)}</TableCell>
+                    <TableCell className="min-w-[205px] align-top text-xs">
+                      <p className="font-bold text-slate-900">{formatContestDate(contest.closes_at)}</p>
+                      <p className="mt-1 text-slate-500">Opens: {formatContestDate(contest.opens_at)}</p>
+                      <p className="mt-1 text-slate-500">Locks: {formatContestDate(contest.live_at)}</p>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap align-top">{contest.player_count} / {contest.player_capacity}</TableCell>
+                    <TableCell className="min-w-[150px] align-top">
+                      <p className="font-bold">{formatPracticeDemoUsdt(contest.prize_pool_credits)} Demo USDT</p>
+                      <p className="text-xs text-slate-500">Entry {formatPracticeDemoUsdt(contest.entry_credits)} Demo USDT</p>
+                    </TableCell>
+                    <TableCell className="min-w-[220px] align-top text-right">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <Button size="sm" variant="outline" onClick={() => void openDetails(contest)}>Details</Button>
+                        <Button size="sm" variant="outline" disabled={!editable} title={editable ? "Edit contest" : "Only empty DRAFT or SOON contests can be edited"} onClick={() => openEdit(contest)}><Pencil size={14} /> Edit</Button>
+                        {next && <Button size="sm" variant="outline" onClick={() => void advance(contest)}>{next}</Button>}
+                        {contest.status === "CLOSED" && <Button size="sm" onClick={() => { setSelected(contest); setSettlement(blankSettlement()); setSettlementError(""); setDialog("settle"); }}>Settle</Button>}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+          </TableBody>
+        </Table>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-xs text-slate-600">
+        <p aria-live="polite">{loading ? "Loading..." : `Showing ${filteredContests.length ? (currentPage - 1) * pageSize + 1 : 0}-${Math.min(currentPage * pageSize, filteredContests.length)} of ${filteredContests.length} contests`}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2">Per page
+            <select className="h-8 rounded-md border border-slate-200 bg-white px-2" value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+              {[25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+          <Button type="button" size="sm" variant="outline" disabled={loading || currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+          <span>Page {currentPage} of {pageCount}</span>
+          <Button type="button" size="sm" variant="outline" disabled={loading || currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</Button>
+        </div>
+      </div>
+    </section>
+    <BulkScheduleDialog open={bulkScheduleOpen} onOpenChange={setBulkScheduleOpen} request={request} apiBase={apiBase} onCreated={(publicIds) => { focusCreatedContests(publicIds); void load(); }} />
     <ContestFormDialog open={dialog === "create" || dialog === "edit"} editing={dialog === "edit"} form={form} setForm={setForm} submitting={submitting} onSubmit={save} onOpenChange={(open) => !open && setDialog(null)} />
 
 <Dialog

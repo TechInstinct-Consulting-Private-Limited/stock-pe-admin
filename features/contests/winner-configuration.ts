@@ -267,3 +267,85 @@ export function buildWinnerPayload(
     prizeDistribution,
   };
 }
+
+export type PracticeContestPreset =
+  | "BEGINNER"
+  | "STANDARD"
+  | "ADVANCED";
+
+export function getPracticeContestPreset(
+  preset: PracticeContestPreset
+) {
+  const settings = {
+    BEGINNER: {
+      entryCredits: "1",
+      prizePoolCredits: "10",
+      playerCapacity: "10",
+      tiers: [
+        [1, 1, 40],
+        [2, 2, 20],
+        [3, 3, 15],
+        [4, 5, 15],
+        [6, 10, 10],
+      ],
+    },
+    STANDARD: {
+      entryCredits: "5",
+      prizePoolCredits: "100",
+      playerCapacity: "50",
+      tiers: [
+        [1, 1, 40],
+        [2, 2, 20],
+        [3, 3, 15],
+        [4, 5, 10],
+        [6, 10, 8],
+        [11, 50, 7],
+      ],
+    },
+    ADVANCED: {
+      entryCredits: "10",
+      prizePoolCredits: "500",
+      playerCapacity: "100",
+      tiers: [
+        [1, 1, 40],
+        [2, 2, 20],
+        [3, 3, 15],
+        [4, 5, 10],
+        [6, 10, 8],
+        [11, 50, 5],
+        [51, 100, 2],
+      ],
+    },
+  }[preset];
+
+  const winnerConfiguration: PracticeWinnerConfiguration = {
+    winnerPolicy: "ACCURACY_HYBRID_V2",
+    minimumParticipants: "2",
+    maxPredictionErrorBps: "10",
+    maxPaidWinners: settings.playerCapacity,
+
+    prizeDistribution: settings.tiers.map(
+      ([startRank, endRank, percent]) => ({
+        label:
+          startRank === endRank
+            ? `Rank ${startRank}`
+            : `Ranks ${startRank}-${endRank}`,
+        startRank,
+        endRank,
+        percent,
+      })
+    ),
+  };
+
+  buildWinnerPayload(
+    winnerConfiguration,
+    settings.playerCapacity
+  );
+
+  return {
+    entryCredits: settings.entryCredits,
+    prizePoolCredits: settings.prizePoolCredits,
+    playerCapacity: settings.playerCapacity,
+    winnerConfiguration,
+  };
+}
